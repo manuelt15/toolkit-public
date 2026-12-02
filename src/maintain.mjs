@@ -2,7 +2,7 @@
 // `tk doctor` (lock contra disco; --fix repara lo local). Todo parte de toolkit.lock.json.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, symlinkSync, lstatSync, readlinkSync, rmSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { agentsMd, hashDir } from "./project.mjs";
+import { agentsMd, hashDir, resolveInside } from "./project.mjs";
 import { externalSteps, runSteps, knownAgents, revisionOf } from "./external.mjs";
 
 const lockPath = (cwd) => join(cwd, "toolkit.lock.json");
@@ -14,10 +14,14 @@ export function readLock(cwd) {
   if (!existsSync(lockPath(cwd))) throw new Error("No hay toolkit.lock.json: este no es un proyecto montado con tk.");
   return JSON.parse(readFileSync(lockPath(cwd), "utf8"));
 }
-const writeLock = (cwd, lock) => writeFileSync(lockPath(cwd), JSON.stringify(lock, null, 2) + "\n");
+const writeLock = (cwd, lock) => writeFileSync(resolveInside(cwd, "toolkit.lock.json"), JSON.stringify(lock, null, 2) + "\n");
 const hasSkillMd = (cwd, id) => existsSync(join(cwd, ".agents/skills", id, "SKILL.md"));
 const isLink = (p, target) => { try { return lstatSync(p).isSymbolicLink() && readlinkSync(p) === target; } catch { return false; } };
 const exists = (p) => { try { lstatSync(p); return true; } catch { return false; } };
+// Ruta de reparación contenida: si sale del proyecto no se toca y se informa, sin abortar doctor.
+const insideOr = (res, cwd, rel) => {
+  try { return resolveInside(cwd, rel); } catch (e) { res.errors.push(`No se repara ${rel}: ${e.message}`); return null; }
+};
 
 // Config mínima para regenerar el bloque público de AGENTS.md desde el lock
 function configFromLock(lock) {
@@ -32,7 +36,7 @@ function configFromLock(lock) {
 
 // Reescribe solo el bloque <!-- toolkit:public --> de AGENTS.md; el resto no se toca
 export function refreshAgentsPublic(cwd, lock, catalog, version) {
-  const p = join(cwd, "AGENTS.md");
+  const p = resolveInside(cwd, "AGENTS.md");
   if (!existsSync(p)) return "AGENTS.md no existe";
   const current = readFileSync(p, "utf8");
   const re = /<!-- toolkit:public[^>]*-->[\s\S]*?<!-- \/toolkit:public -->/;
@@ -88,12 +92,13 @@ export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, c
 
   let entry;
   if (s.origen === "propia") {
-    const dest = join(cwd, ".agents/skills", id);
+    const dest = resolveInside(cwd, join(".agents/skills", id));
     mkdirSync(dirname(dest), { recursive: true });
     cpSync(join(root, "assets/skills", id), dest, { recursive: true });
-    if ((lock.agentes ?? []).includes("hermes-agent") && !exists(join(cwd, ".hermes/skills", id))) {
-      mkdirSync(join(cwd, ".hermes/skills"), { recursive: true });
-      symlinkSync(`../../.agents/skills/${id}`, join(cwd, ".hermes/skills", id));
+    const hermes = resolveInside(cwd, join(".hermes/skills", id));
+    if ((lock.agentes ?? []).includes("hermes-agent") && !exists(hermes)) {
+      mkdirSync(dirname(hermes), { recursive: true });
+      symlinkSync(`../../.agents/skills/${id}`, hermes);
     }
     entry = { id, scope: "proyecto", origen: "propia", nivel: s.nivel, version, hash: hashDir(join(root, "assets/skills", id)) };
     log(`+ .agents/skills/${id}`);
@@ -128,8 +133,8 @@ export function removeSkill(cwd, id, { catalog, version, consent = false, runner
     throw new Error(`${id} es parte del flujo (${s.nivel}) y no se quita.`);
   }
   if (s.origen === "propia") {
-    rmSync(join(cwd, ".agents/skills", id), { recursive: true, force: true });
-    const hermes = join(cwd, ".hermes/skills", id);
+    rmSync(resolveInside(cwd, join(".agents/skills", id)), { recursive: true, force: true });
+    const hermes = resolveInside(cwd, join(".hermes/skills", id));
     if (isLink(hermes, `../../.agents/skills/${id}`)) unlinkSync(hermes);
     log(`- .agents/skills/${id}`);
   } else if (prev.estado === "instalada") {
@@ -151,7 +156,7 @@ export function removeSkill(cwd, id, { catalog, version, consent = false, runner
 }
 
 function appendPending(cwd, line) {
-  const p = join(cwd, "memory/pending.md");
+  const p = resolveInside(cwd, "memory/pending.md");
   if (!existsSync(p)) return;
   const t = readFileSync(p, "utf8");
   if (t.includes(line)) return;
@@ -178,7 +183,13 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true 
 
   for (const f of ["memory/MEMORY.md", "memory/pending.md"]) {
     if (existsSync(join(cwd, f))) continue;
-    if (fix) { mkdirSync(join(cwd, "memory"), { recursive: true }); cpSync(join(root, "plantillas", f), join(cwd, f)); res.fixed.push(`${f} recreado desde la plantilla`); }
+    if (fix) {
+      const dst = insideOr(res, cwd, f);
+      if (!dst) continue;
+      mkdirSync(dirname(dst), { recursive: true });
+      cpSync(join(root, "plantillas", f), dst);
+      res.fixed.push(`${f} recreado desde la plantilla`);
+    }
     else res.errors.push(`Falta ${f}`);
   }
 
@@ -195,7 +206,10 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true 
     if (catalog.skills[s.id].origen === "propia") {
       const dir = join(cwd, ".agents/skills", s.id);
       if (!hasSkillMd(cwd, s.id)) {
-        if (fix) { cpSync(join(root, "assets/skills", s.id), dir, { recursive: true }); res.fixed.push(`.agents/skills/${s.id} repuesta`); }
+        if (fix) {
+          const dst = insideOr(res, cwd, join(".agents/skills", s.id));
+          if (dst) { cpSync(join(root, "assets/skills", s.id), dst, { recursive: true }); res.fixed.push(`.agents/skills/${s.id} repuesta`); }
+        }
         else res.errors.push(`Falta la skill ${s.id} en .agents/skills`);
         continue;
       }
@@ -212,20 +226,21 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true 
 
   const agentes = knownAgents(lock.agentes);
   if (agentes.includes("claude-code")) {
-    const link = join(cwd, ".claude/skills");
-    if (isLink(link, "../.agents/skills")) res.ok.push(".claude/skills enlazado");
-    else if (!exists(link) && fix) { mkdirSync(join(cwd, ".claude"), { recursive: true }); symlinkSync("../.agents/skills", link); res.fixed.push(".claude/skills enlazado de nuevo"); }
-    else res.errors.push(exists(link) ? ".claude/skills existe pero no apunta a ../.agents/skills" : "Falta el enlace .claude/skills");
+    const link = insideOr(res, cwd, ".claude/skills");
+    if (link && isLink(link, "../.agents/skills")) res.ok.push(".claude/skills enlazado");
+    else if (link && !exists(link) && fix) { mkdirSync(dirname(link), { recursive: true }); symlinkSync("../.agents/skills", link); res.fixed.push(".claude/skills enlazado de nuevo"); }
+    else res.errors.push(link && exists(link) ? ".claude/skills existe pero no apunta a ../.agents/skills" : "Falta el enlace .claude/skills");
 
-    const settings = join(cwd, ".claude/settings.json");
-    const text = existsSync(settings) ? readFileSync(settings, "utf8") : "";
+    const settings = insideOr(res, cwd, ".claude/settings.json");
+    const text = settings && existsSync(settings) ? readFileSync(settings, "utf8") : "";
     if (text.includes("tk start")) res.ok.push("Hook de Claude con tk start");
-    else if (!text && fix) { writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: HOOK }] }] } }, null, 2) + "\n"); res.fixed.push(".claude/settings.json con el hook"); }
+    else if (!text && fix && settings) { writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: HOOK }] }] } }, null, 2) + "\n"); res.fixed.push(".claude/settings.json con el hook"); }
     else res.warnings.push(text ? ".claude/settings.json sin hook de tk start: añádelo a mano si quieres el brief automático" : "Falta .claude/settings.json con el hook de tk start");
   }
   if (agentes.includes("hermes-agent")) {
     for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "proyecto" && catalog.skills[x.id].origen === "propia")) {
-      const link = join(cwd, ".hermes/skills", s.id), target = `../../.agents/skills/${s.id}`;
+      const link = insideOr(res, cwd, join(".hermes/skills", s.id)), target = `../../.agents/skills/${s.id}`;
+      if (!link) continue;
       if (isLink(link, target)) continue;
       if (!exists(link) && fix) { mkdirSync(dirname(link), { recursive: true }); symlinkSync(target, link); res.fixed.push(`.hermes/skills/${s.id} enlazado`); }
       else res.errors.push(`.hermes/skills/${s.id} no enlaza a ${target}`);

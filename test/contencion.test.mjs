@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symli
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyOps, isInside, resolveInside } from "../src/project.mjs";
+import { addSkill } from "../src/maintain.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
 const stamp = "20261125-1000";
@@ -48,4 +49,19 @@ test("un enlace relativo que no sale del proyecto sigue funcionando", () => {
   applyOps(cwd, [{ type: "file", path: ".claude/skills/cierre/NOTAS.md", content: "dentro\n" }], { stamp });
   assert.equal(readFileSync(join(cwd, ".agents/skills/cierre/NOTAS.md"), "utf8"), "dentro\n");
   assert.equal(readFileSync(join(cwd, ".claude/skills/cierre/NOTAS.md"), "utf8"), "dentro\n");
+});
+
+test("tk skills add no copia fuera cuando .agents/skills es un enlace a otra carpeta", () => {
+  const cwd = tmp(), fuera = tmp(), root = tmp();
+  mkdirSync(join(root, "assets/skills/cierre"), { recursive: true });
+  writeFileSync(join(root, "assets/skills/cierre/SKILL.md"), "skill\n");
+  writeFileSync(join(cwd, "toolkit.lock.json"), JSON.stringify({ version: "0.1.1", arquitectura: "web", modulos: [], opciones: {}, skills: [], agentes: [] }));
+  mkdirSync(join(cwd, ".agents"), { recursive: true });
+  symlinkSync(fuera, join(cwd, ".agents/skills"));
+  const catalog = { modules: {}, skills: { cierre: { id: "cierre", origen: "propia", nivel: "incluida", para_que: "cierre" } } };
+  assert.throws(
+    () => addSkill(cwd, "cierre", { catalog, root, version: "0.1.1", log: () => {} }),
+    (e) => e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
+  );
+  assert.deepEqual(readdirSync(fuera), []);
 });
