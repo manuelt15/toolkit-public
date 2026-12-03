@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Los tests del propio arnés quedan fuera: si corren con un mutante aplicado, su comprobación
@@ -80,6 +80,13 @@ export function testsRojos(salida) {
   return [...new Set(salida.split("\n").filter((l) => l.startsWith("✖ ")).map((l) => l.slice(2).replace(/ \(\d+(\.\d+)?ms\)$/, "")))];
 }
 
+// Un ✖ que solo nombra un fichero de pruebas, o la cabecera del resumen, no es una aserción:
+// el módulo no cargó y la suite no demostró nada.
+const SOLO_FICHERO = /\.(test|spec)\.[cm]?jsx?$/;
+const CABECERA = /^failing tests:?$/;
+
+export const esAserccion = (nombre) => !SOLO_FICHERO.test(nombre) && !CABECERA.test(nombre);
+
 // Un mutante solo está muerto si la suite falló con al menos una aserción y un test con nombre.
 // Un módulo que no carga, un proceso sin código o un fallo sin nombre son fallos del arnés.
 const ROTO = /\bSyntaxError\b|ERR_MODULE_NOT_FOUND|Cannot find module/;
@@ -93,7 +100,9 @@ export function clasificar({ status, stdout, stderr }) {
   if (fail === 0) return { estado: "SURVIVES", pass, fail, rojos: [] };
   const rojos = testsRojos(salida);
   if (!rojos.length) return { estado: "ARNES", motivo: "hay fallos pero ningún test con nombre" };
-  return { estado: "KILLED", pass, fail, rojos };
+  const aserciones = rojos.filter(esAserccion);
+  if (!aserciones.length) return { estado: "ARNES", motivo: `la suite no cargó (${rojos.join(", ")})` };
+  return { estado: "KILLED", pass, fail, rojos: aserciones };
 }
 
 // ── Ejecución ───────────────────────────────────────────────────────────────
@@ -170,6 +179,11 @@ async function main() {
   for (const [id, estado, , test] of filas) console.log(`${id.padEnd(ancho)}  ${estado.padEnd(10)} ${test}`);
   const malos = filas.filter((f) => f[1] !== "KILLED");
   console.log(`\n${filas.length - malos.length}/${filas.length} mutantes muertos`);
+  const sucinto = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim();
+  if (sucinto) {
+    console.log(`\nEl árbol no quedó limpio tras la pasada:\n${sucinto}`);
+    process.exitCode = 2;
+  }
   if (malos.length) {
     console.log(`Pendientes: ${malos.map((f) => `${f[0]} (${f[1]})`).join(", ")}`);
     process.exitCode = 1;

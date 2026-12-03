@@ -821,6 +821,30 @@ test("doctor --fix deja un solo arranque por matcher y converge con dos comandos
   assert.ok(despues.ok.some((l) => /ruta fija/.test(l)), despues.warnings.join("\n"));
 });
 
+test("doctor --fix no borra el resto del comando del arranque que se descarta", () => {
+  // El caso contrario al anterior: el que sobrevive es el arranque pelado y el que se descarta
+  // lleva `cd` y `./notify.sh`. Antes se perdía notify.sh entero.
+  const cwd = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const settings = join(cwd, ".claude/settings.json");
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{
+    hooks: [
+      { type: "command", command: "tk start 2>/dev/null" },
+      { type: "command", command: "cd /x && tk start && ./notify.sh" },
+    ],
+  }] } }, null, 2) + "\n");
+
+  const r = doctor(cwd, { ...MAINT, fix: true });
+  const after = JSON.parse(readFileSync(settings, "utf8")).hooks.SessionStart[0].hooks;
+  assert.equal(after.length, 2, "la entrada con comandos propios no se descarta");
+  assert.match(after[1].command, /^cd \/x && \{ true; \} && \.\/notify\.sh$/, after[1].command);
+  assert.ok(r.fixed.some((f) => /neutralizado/.test(f)), r.fixed.join("\n"));
+
+  // Y converge: el siguiente doctor no vuelve a avisar de un arranque repetido.
+  const despues = doctor(cwd, MAINT);
+  assert.ok(!despues.warnings.some((w) => /repite el arranque de tk/.test(w)), despues.warnings.join("\n"));
+});
+
 test("spliceTkHook deja la redirección sobre el bloque de tk", () => {
   const hook = hookCommand("/opt/tk/bin/tk");
   assert.equal(spliceTkHook("tk start 2>/dev/null", hook), `{ ${hook}; } 2>/dev/null`);

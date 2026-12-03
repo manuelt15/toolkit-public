@@ -179,11 +179,16 @@ const TK_WRAPPED = new RegExp(String.raw`^(?:command -v tk\b[^;]*|\[\s*-x\s+[^\]
  */
 export function spliceTkHook(command, hook) {
   if (command.includes(hook)) return command; // ya apunta a esta ruta: no hay nada que tocar
+  return sustituirArranque(command, hook);
+}
+
+// Igual que spliceTkHook, pero sustituyendo el arranque por lo que se le pase.
+function sustituirArranque(command, reemplazo) {
   const whole = command.trim();
   const solo = whole.match(TK_START);
   // Si el arranque llevaba redirección, va sobre el bloque: `{ hook; } 2>/dev/null`, no sobre `true`.
-  if (solo) return solo[1].trim() ? `{ ${hook}; } ${solo[1].trim()}` : hook;
-  if (TK_WRAPPED.test(whole)) return hook;
+  if (solo) return solo[1].trim() ? `{ ${reemplazo}; } ${solo[1].trim()}` : reemplazo;
+  if (TK_WRAPPED.test(whole)) return reemplazo;
   const parts = command.split(/(&&|\|\||;)/);
   const hits = [];
   for (let i = 0; i < parts.length; i += 2) {
@@ -196,8 +201,18 @@ export function spliceTkHook(command, hook) {
   // El guard que precede (`[ -x ... ] && tk start`) es parte del arranque y se sustituye con él.
   if (i >= 2 && parts[i - 1] === "&&" && /^\[\s*-x\s+[^\]]+\]$/.test(parts[i - 2].trim())) { from = i - 2; to = i; }
   else if (i >= 2 && parts[i - 1] === "&&" && /^command -v tk\b/.test(parts[i - 2].trim())) { from = i - 2; to = i; }
-  const block = ` { ${hook}; }${redir ? ` ${redir}` : ""} `;
+  const block = ` { ${reemplazo}; }${redir ? ` ${redir}` : ""} `;
   return [...parts.slice(0, from), block, ...parts.slice(to + 1)].join("");
+}
+
+/**
+ * Deja el comando sin arrancar tk, conservando lo que hubiera alrededor (`cd`, `&& ./notify.sh`).
+ * Devuelve null si el comando era solo el arranque: ahí no hay nada que conservar y se descarta.
+ */
+export function neutralizarTk(command) {
+  const whole = command.trim();
+  if (TK_START.test(whole) || TK_WRAPPED.test(whole)) return null;
+  return sustituirArranque(command, "true");
 }
 
 export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true, tkBin = null, home = null, globalSkills = null }) {
@@ -342,6 +357,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
       if (fix && settings && hook) {
         const json = JSON.parse(text);
         let quitados = 0;
+        let neutralizados = 0;
         const vistos = new Map(); // matcher: si ya se quedó con un arranque
         for (const e of json.hooks.SessionStart ?? []) {
           const clave = e.matcher ?? "";
@@ -349,14 +365,23 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
           const estado = vistos.get(clave);
           e.hooks = (e.hooks ?? []).filter((h) => {
             if (typeof h.command !== "string" || !isTkHook(h.command)) return true;
-            if (estado.arranque) { quitados++; return false; }
+            if (estado.arranque) {
+              // No se descarta la entrada entera: si lleva algo más (`cd`, `&& ./notify.sh`),
+              // se neutraliza solo la llamada a tk y el resto del comando sigue vivo.
+              const resto = neutralizarTk(h.command);
+              if (resto === null) { quitados++; return false; }
+              h.command = resto;
+              neutralizados++;
+              return true;
+            }
             estado.arranque = true;
             h.command = spliceTkHook(h.command, hook) ?? h.command;
             return true;
           });
         }
         writeFileSync(settings, JSON.stringify(json, null, 2) + "\n");
-        res.fixed.push(`.claude/settings.json: un arranque de tk por matcher; ${quitados} copia(s) repetida(s) fuera, por ruta fija`);
+        const extra = neutralizados ? `, ${neutralizados} arranque(s) neutralizado(s) sin tocar el resto del comando` : "";
+        res.fixed.push(`.claude/settings.json: un arranque de tk por matcher; ${quitados} copia(s) repetida(s) fuera${extra}, por ruta fija`);
       }
       else res.warnings.push(`.claude/settings.json repite el arranque de tk ${repetido.length} veces en el matcher ${JSON.stringify(repetido[0].matcher)}; deja uno${hook ? `, por ${tkBin}` : ""}`);
     }
