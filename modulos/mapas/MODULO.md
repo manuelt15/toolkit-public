@@ -21,6 +21,7 @@ Solo si el proyecto muestra mapas. Requiere el módulo `diseno` (shadcn).
 
 ## Instalación
 ```bash
-npx shadcn@latest add @mapcn/map
+npm install -D shadcn@^4.23.0
+npx shadcn add @mapcn/map
 ```
 Skill del agente: ver https://mapcn.vercel.app/docs/skill (sin verificar comando).

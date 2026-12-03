@@ -46,14 +46,27 @@ export function detectGlobalSkills(home) {
       (found[name] ??= { dirs: [], source: null }).dirs.push(`~/${rel}`);
     }
   }
-  // El lock de `npx skills` dice de qué repo salió cada una
+  // El lock de `npx skills` dice de qué repo salió cada una (y el commit, en los locks v2)
   try {
     const lock = JSON.parse(readFileSync(join(home, ".agents", ".skill-lock.json"), "utf8"));
     for (const [id, info] of Object.entries(lock.skills ?? {})) {
-      if (found[id]) found[id].source = info.source ?? null;
+      if (!found[id]) continue;
+      found[id].source = info.source ?? null;
+      if (/^[0-9a-f]{40}$/.test(String(info.commit ?? ""))) found[id].commit = info.commit;
     }
   } catch { /* sin lock: no pasa nada */ }
   return found;
+}
+
+// Carpeta de la copia global de una skill (la primera instalada), para poder hashearla.
+// Solo lee: no la modifica ni la mueve.
+export function globalSkillDir(home, id) {
+  if (!home) return null;
+  for (const rel of SKILL_DIRS) {
+    const dir = join(home, rel, id);
+    if (existsSync(join(dir, "SKILL.md"))) return dir;
+  }
+  return null;
 }
 
 export function detect({ home, cwd }) {

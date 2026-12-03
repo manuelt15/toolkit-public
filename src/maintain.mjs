@@ -2,8 +2,9 @@
 // `tk doctor` (lock contra disco; --fix repara lo local). Todo parte de toolkit.lock.json.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, symlinkSync, lstatSync, readlinkSync, rmSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { agentsMd, hashDir, resolveInside } from "./project.mjs";
+import { agentsMd, hashDir, resolveInside, hookCommand } from "./project.mjs";
 import { externalSteps, runSteps, knownAgents, revisionOf } from "./external.mjs";
+import { globalSkillDir } from "./detect.mjs";
 
 const lockPath = (cwd) => join(cwd, "toolkit.lock.json");
 // El lock viaja con el repo: puede venir de otra persona. Un id solo vale si está en el
@@ -165,9 +166,7 @@ function appendPending(cwd, line) {
 
 // ── tk doctor ───────────────────────────────────────────────────────────────
 
-const HOOK = "command -v tk >/dev/null 2>&1 && tk start || true";
-
-export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true }) {
+export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true, tkBin = null, home = null, globalSkills = null }) {
   const res = { errors: [], warnings: [], fixed: [], ok: [] };
   let lock;
   try { lock = readLock(cwd); } catch (e) { res.errors.push(e.message); return res; }
@@ -224,6 +223,21 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true 
     }
   }
 
+  // Globales: viven fuera del repo y las instala otra herramienta, así que el lock solo puede
+  // dar fe de lo que había en la máquina. Se avisa si ya no están o si no anotan de dónde salieron.
+  let lockChanged = false;
+  for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "global")) {
+    const propia = catalog.skills[s.id].origen === "propia";
+    const step = externalSteps(catalog, [{ id: s.id }], lock.agentes ?? [])[0];
+    if (s.estado === "pendiente") { res.warnings.push(`Skill ${s.id} pendiente de instalar${step ? `: ${step.text}` : ""}`); continue; }
+    if (globalSkills && !globalSkills[s.id]) res.warnings.push(`Skill ${s.id}: el lock cuenta con su copia global y no está en esta máquina${step ? `. Instalar: ${step.text}` : ""}`);
+    if (s.estado === "instalada" || s.hash || s.revision) continue; // la instalada ya tiene su aviso arriba
+    const dir = propia ? join(root, "assets/skills", s.id) : globalSkillDir(home, s.id);
+    if (fix && dir) { s.hash = hashDir(dir); lockChanged = true; res.fixed.push(`El lock anota el hash de la copia global de ${s.id}`); }
+    else res.warnings.push(`Skill ${s.id}: el lock no anota revisión ni hash de su copia global (lock antiguo); tk doctor --fix lo rellena`);
+  }
+  if (lockChanged) writeLock(cwd, lock);
+
   const agentes = knownAgents(lock.agentes);
   if (agentes.includes("claude-code")) {
     const link = insideOr(res, cwd, ".claude/skills");
@@ -233,8 +247,30 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true 
 
     const settings = insideOr(res, cwd, ".claude/settings.json");
     const text = settings && existsSync(settings) ? readFileSync(settings, "utf8") : "";
-    if (text.includes("tk start")) res.ok.push("Hook de Claude con tk start");
-    else if (!text && fix && settings) { writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: HOOK }] }] } }, null, 2) + "\n"); res.fixed.push(".claude/settings.json con el hook"); }
+    const hook = tkBin ? hookCommand(tkBin) : null;
+    // Los hooks de tk que ya haya, se vean como se vean (PATH, otra máquina, otra instalación)
+    const isTkHook = (c) => /(^|[\s'"\/])tk(\.mjs)?['"]?\s+start(\s|$)/.test(c);
+    const tkHooks = (t) => {
+      try {
+        return (JSON.parse(t).hooks?.SessionStart ?? []).flatMap((e) => e.hooks ?? []).filter((h) => typeof h.command === "string" && isTkHook(h.command));
+      } catch { return null; }
+    };
+    const found = text ? tkHooks(text) : [];
+    if (hook && found?.length === 1 && found[0].command === hook) res.ok.push("Hook de Claude con tk start, por ruta fija");
+    else if (!text) {
+      if (fix && settings && hook) { writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: hook }] }] } }, null, 2) + "\n"); res.fixed.push(".claude/settings.json con el hook"); }
+      else res.warnings.push("Falta .claude/settings.json con el hook de tk start");
+    }
+    // Un hook que resuelve `tk` en el PATH ejecuta cada sesión el tk que aparezca antes
+    else if (hook && found?.length) {
+      const fixable = (t) => {
+        const json = JSON.parse(t);
+        for (const e of json.hooks.SessionStart) for (const h of e.hooks ?? []) if (typeof h.command === "string" && isTkHook(h.command)) h.command = hook;
+        return JSON.stringify(json, null, 2) + "\n";
+      };
+      if (fix && settings) { writeFileSync(settings, fixable(text)); res.fixed.push(".claude/settings.json: el hook fija la ruta de tk"); }
+      else res.warnings.push(`.claude/settings.json: el hook llama a tk sin pasar por ${tkBin}; tk doctor --fix lo reescribe`);
+    }
     else res.warnings.push(text ? ".claude/settings.json sin hook de tk start: añádelo a mano si quieres el brief automático" : "Falta .claude/settings.json con el hook de tk start");
   }
   if (agentes.includes("hermes-agent")) {

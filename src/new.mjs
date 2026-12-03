@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { planSkills, resolveModules } from "./plan.mjs";
-import { buildOps, applyOps } from "./project.mjs";
+import { buildOps, applyOps, hashDir } from "./project.mjs";
+import { globalSkillDir } from "./detect.mjs";
 import { externalSteps, runSteps, revisionOf } from "./external.mjs";
 
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -64,9 +65,23 @@ export function configFromFlags(catalog, flags, detected, identity) {
 }
 
 /** Escribe el proyecto. `consent`: "todos" | "proyecto" (sin los globales) | "obligatorios" | "ninguno". */
-export function execute(config, catalog, { cwd, root, version, dryRun, consent = "ninguno", runner, lsRemote, now = () => new Date().toISOString(), log = console.log }) {
+export function execute(config, catalog, { cwd, root, version, tkBin, home, globalSkills = {}, dryRun, consent = "ninguno", runner, lsRemote, now = () => new Date().toISOString(), log = console.log }) {
   const steps = externalSteps(catalog, config.skills, config.agents);
   const stamp = stampNow();
+
+  // Las skills globales ya están en la máquina: tk no las instala, pero anota qué copia hay
+  // (commit del lock de `npx skills` si lo trae, y hash del contenido) para que el lock sirva
+  // para auditar. Las propias, lo que reparte esta versión del toolkit.
+  const annotateGlobals = () => {
+    for (const s of config.skills) {
+      if (s.scope !== "global") continue;
+      const c = catalog.skills[s.id];
+      if (c.origen === "propia") { s.hash = hashDir(join(root, "assets/skills", s.id)); continue; }
+      s.revision = globalSkills[s.id]?.commit ?? s.revision ?? null;
+      const dir = globalSkillDir(home, s.id);
+      s.hash = dir ? hashDir(dir) : null;
+    }
+  };
 
   // 1. Ficheros (con todas las externas como pendientes; se actualiza tras ejecutar)
   for (const s of config.skills) {
@@ -77,7 +92,8 @@ export function execute(config, catalog, { cwd, root, version, dryRun, consent =
     s.comando = step?.text ?? null;
   }
   config.manual = steps.filter((x) => x.kind === "manual").map((x) => x.text);
-  const report = applyOps(cwd, buildOps(config, catalog, { root, version }), { dryRun, stamp });
+  annotateGlobals();
+  const report = applyOps(cwd, buildOps(config, catalog, { root, version, tkBin }), { dryRun, stamp });
   log(report.join("\n"));
 
   // 2. git init e identidad (antes de las externas: así `npx skills` ve un proyecto)
@@ -111,7 +127,8 @@ export function execute(config, catalog, { cwd, root, version, dryRun, consent =
       log(`  ${r.ok ? "+" : "!"} ${r.text}${r.ok ? "" : "  (falló: queda en pending.md)"}`);
     }
     // Lock y pending reflejan lo que de verdad se instaló
-    const fresh = buildOps(config, catalog, { root, version }).filter((o) => ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"].includes(o.path));
+    annotateGlobals();
+    const fresh = buildOps(config, catalog, { root, version, tkBin }).filter((o) => ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"].includes(o.path));
     for (const o of fresh) writeFileSync(join(cwd, o.path), o.content);
   }
   for (const m of manual) log(`  · paso manual: ${m.text}`);

@@ -20,8 +20,8 @@ estilo de "web hecha por IA". Todo sale de `DESIGN.md`; lo que no está ahí se 
      radios, espaciado, componentes y sus estados, movimiento, voz y qué no hacer.
 2. **Pasa los tokens a código antes de maquetar:** variables CSS o tema de Tailwind. En los
    componentes no hay valores sueltos, solo tokens.
-3. **shadcn:** `npx shadcn@latest init --base radix` y sustituye su tema por los tokens. Un
-   componente de shadcn sin restilar no se entrega.
+3. **shadcn:** `npm i -D shadcn@^4.23.0` y `npx shadcn init --base radix` (npx usa esa copia, no
+   `@latest`); sustituye su tema por los tokens. Un componente de shadcn sin restilar no se entrega.
 
 ## 2. Mientras construyes
 

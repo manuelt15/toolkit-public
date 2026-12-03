@@ -22,7 +22,7 @@ const externa = (cwd, id) => lockDe(cwd).skills.find((s) => s.id === id);
 const montar = (cwd, opts = {}) => execute(configFromFlags(catalog,
   { preset: "landing", modules: ["testing"], options: {}, skills: ["tdd"], alsoInProject: [], description: "Web de prueba", design: { kind: "reference" } },
   { agents: ["claude-code", "codex", "hermes-agent"], globalSkills: {} }, { chosen: null }),
-  catalog, { cwd, root: ROOT, version: "0.0.0-test", dryRun: false, consent: "ninguno", runner: () => true, lsRemote: sinRed, log: quiet, ...opts });
+  catalog, { cwd, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk", dryRun: false, consent: "ninguno", runner: () => true, lsRemote: sinRed, log: quiet, ...opts });
 
 test("la revisión sale de git ls-remote HEAD y sin red es null", () => {
   const visto = [];

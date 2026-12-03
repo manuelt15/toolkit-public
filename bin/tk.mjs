@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { detect } from "../src/detect.mjs";
+import { detect, detectGlobalSkills } from "../src/detect.mjs";
 import { detectIdentities, pickIdentity } from "../src/identity.mjs";
 import { configFromFlags, execute, folderIsSafe } from "../src/new.mjs";
 import { externalSteps } from "../src/external.mjs";
@@ -17,6 +17,8 @@ import { spawnSync } from "node:child_process";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
+// Ruta con la que se ha invocado este tk: el hook la escribe tal cual y llama a ESTE binario.
+const TK_BIN = resolve(process.argv[1] ?? "tk");
 
 const HELP = `Uso: tk [new|start|close] [opciones]
 
@@ -115,7 +117,7 @@ async function main(argv) {
       return 0;
     }
     const hasTk = spawnSync("sh", ["-c", "command -v tk"], { stdio: "ignore" }).status === 0;
-    const r = doctor(cwd, { catalog, root: ROOT, version: VERSION, fix: values.fix, hasTk });
+    const r = doctor(cwd, { catalog, root: ROOT, version: VERSION, fix: values.fix, hasTk, tkBin: TK_BIN, home, globalSkills: detectGlobalSkills(home) });
     for (const l of r.ok) console.log(`  ✓ ${l}`);
     for (const l of r.fixed) console.log(`  + ${l}`);
     for (const l of r.warnings) console.log(`  ! ${l}`);
@@ -152,7 +154,7 @@ async function main(argv) {
     ].join("\n");
     if (!(await w.confirmApply(summary))) { w.outro("No se ha escrito nada."); return 0; }
     const consent = await w.askConsent(steps);
-    execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun: false, consent });
+    execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun: false, consent, tkBin: TK_BIN, home, globalSkills: detected.globalSkills });
     w.outro("Proyecto listo. Abre tu agente aquí: leerá AGENTS.md y memory/pending.md.");
     return 0;
   }
@@ -172,7 +174,7 @@ async function main(argv) {
   }, detected, identity);
   config.profile = profile;
   console.log(`${dryRun ? "Plan (dry-run: no se escribe nada)" : "Aplicando"} en ${detected.folder.empty ? "carpeta vacía" : "carpeta con contenido"}:`);
-  execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun, consent: values.install });
+  execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun, consent: values.install, tkBin: TK_BIN, home, globalSkills: detected.globalSkills });
   return 0;
 }
 

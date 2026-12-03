@@ -32,6 +32,9 @@ Cualquier proyecto con interfaz.
 - Si no tiene: se rellena `DESIGN.md` con él partiendo de una referencia de getdesign.md.
   Nunca se arranca con el tema por defecto de shadcn.
 - **Radix por defecto.** shadcn se inicia con `--base radix` (el CLI usa Base UI si no se dice).
+- **La versión la fija el proyecto.** `shadcn` va en `devDependencies` (`^4.23.0`) y se ejecuta con
+  `npx shadcn`, que usa esa copia. `@latest` descarga otra versión: ni la que se probó ni la que
+  queda anotada.
 - **Nada genérico.** Va al `AGENTS.md` del proyecto: "No generes diseños genéricos de shadcn.
   Toda UI sale de DESIGN.md; si falta un token, pregunta en vez de inventarlo."
 
@@ -41,7 +44,8 @@ Cualquier proyecto con interfaz.
 
 ## Instalación
 ```bash
-npx shadcn@latest init --base radix
+npm install -D shadcn@^4.23.0
+npx shadcn init --base radix
 npx skills add shadcn-ui/ui --skill shadcn -a <agente>
 npx skills add Leonxlnx/taste-skill --skill design-taste-frontend -a <agente>
 npx skills@latest add emilkowalski/skills -a <agente>

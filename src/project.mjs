@@ -9,6 +9,13 @@ import { join, dirname, basename, extname, relative, sep } from "node:path";
 
 export const GITIGNORE = [".env*", "!.env.example", "node_modules/", ".DS_Store", "*.bak-toolkit-*"];
 
+// Hook de arranque de Claude Code: llama a ESTE tk por ruta absoluta. Resolver `tk` en el PATH
+// deja que un paquete, un alias o una carpeta anterior en el PATH ejecute código en cada
+// sesión. Si el binario ya no está (otra máquina, otra instalación), el hook calla y `tk
+// doctor` avisa.
+const shq = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+export const hookCommand = (tkBin) => `[ -x ${shq(tkBin)} ] && ${shq(tkBin)} start || true`;
+
 // Hash estable de una carpeta: ruta relativa + contenido de cada fichero, en orden
 export function hashDir(dir) {
   const h = createHash("sha256");
@@ -48,7 +55,8 @@ export function agentsMd(config, catalog, version) {
     L.push("## Diseño");
     L.push("- No generes diseños genéricos de shadcn. Toda UI sale de `DESIGN.md`; si falta un token,");
     L.push("  pregunta en vez de inventarlo.");
-    L.push("- shadcn sobre Radix: `npx shadcn@latest init --base radix`.");
+    L.push("- shadcn sobre Radix: instala `shadcn@^4.23.0` como devDependency y ejecuta");
+    L.push("  `npx shadcn init --base radix`. Nada de `@latest`: npx resolvería otra versión.");
     if (config.skills.some((s) => s.id === "diseno-propio")) {
       L.push("- Antes de la primera pantalla y al revisar UI: skill `diseno-propio` (y su checklist).");
     }
@@ -117,7 +125,8 @@ function designOps(config, root) {
 }
 
 /** Lista de operaciones. No toca el disco salvo para leer plantillas del paquete. */
-export function buildOps(config, catalog, { root, version }) {
+export function buildOps(config, catalog, { root, version, tkBin }) {
+  if (!tkBin) throw new Error("buildOps necesita tkBin: el hook de Claude se escribe con la ruta absoluta de tk");
   const ops = [];
   ops.push({ type: "file", path: "AGENTS.md", content: agentsMd(config, catalog, version) });
   ops.push({ type: "file", path: "CLAUDE.md", content: "@AGENTS.md\n" });
@@ -138,7 +147,7 @@ export function buildOps(config, catalog, { root, version }) {
   ops.push({ type: "symlink", path: ".claude/skills", target: "../.agents/skills" });
   // Claude Code: el brief llega solo al abrir sesión. Si ya hay settings, no se toca.
   ops.push({ type: "file", ifMissing: true, path: ".claude/settings.json", content: JSON.stringify({
-    hooks: { SessionStart: [{ hooks: [{ type: "command", command: "command -v tk >/dev/null 2>&1 && tk start || true" }] }] },
+    hooks: { SessionStart: [{ hooks: [{ type: "command", command: hookCommand(tkBin) }] }] },
   }, null, 2) + "\n" });
   // Hermes lee .hermes/skills (una entrada por skill, como hace `npx skills`)
   if (config.agents.includes("hermes-agent")) {
@@ -155,11 +164,13 @@ export function buildOps(config, catalog, { root, version }) {
     perfil: config.profile?.nombre ?? null,
     git: config.identity ? { cuenta: config.identity.label, motivo: config.identityReason } : null,
     diseno: config.modules.includes("diseno") ? { origen: config.design?.kind ?? "reference" } : null,
+    // Las skills globales no las instala tk: `execute` anota lo que hay en la máquina
+    // (revisión del lock de `npx skills` y hash del contenido) para poder auditarlas luego.
     skills: config.skills.map((s) => {
       const c = catalog.skills[s.id];
       const base = { id: s.id, scope: s.scope, origen: c.origen, nivel: c.nivel };
-      if (c.origen === "propia") return { ...base, version, hash: s.scope === "proyecto" ? hashDir(join(root, "assets/skills", s.id)) : null };
-      return { ...base, repo: c.repo, estado: s.estado, revision: s.revision ?? null, instalado: s.instalado ?? null };
+      if (c.origen === "propia") return { ...base, version, hash: s.hash ?? hashDir(join(root, "assets/skills", s.id)) };
+      return { ...base, repo: c.repo, estado: s.estado, revision: s.revision ?? null, hash: s.hash ?? null, instalado: s.instalado ?? null };
     }),
   };
   ops.push({ type: "file", path: "toolkit.lock.json", content: JSON.stringify(lock, null, 2) + "\n" });
