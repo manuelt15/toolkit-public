@@ -63,7 +63,7 @@ tk --preset landing --dry-run        # enseña lo que haría, sin escribir nada
 | `tk close` | Cierre: handover con huecos para el agente, índice, poda de pendientes y checklist |
 | `tk close --commit` | Commit de `memory/` (nunca push), solo si no quedan huecos sin rellenar |
 | `tk skills` | Catálogo con el estado de cada skill; `tk skills add <id>` añade una |
-| `tk doctor` | Comprueba el proyecto contra `toolkit.lock.json`; `--fix` repara lo local |
+| `tk doctor` | Comprueba el proyecto contra `toolkit.lock.json`; `--fix` repara lo local y `--strict` sale con 1 si hay avisos |
 
 ## Qué deja en el proyecto
 

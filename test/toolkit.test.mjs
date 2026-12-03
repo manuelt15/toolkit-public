@@ -59,13 +59,15 @@ test("detecta agentes, skills globales y su origen sin salir del HOME dado", () 
   const home = tmp(), cwd = tmp();
   mkdirSync(join(home, ".claude/skills/humanizer"), { recursive: true });
   writeFileSync(join(home, ".claude/skills/humanizer/SKILL.md"), "---\nname: humanizer\n---\n");
-  mkdirSync(join(home, ".agents/skills/sin-skill-md"), { recursive: true }); // no cuenta: falta SKILL.md
+  mkdirSync(join(home, ".agents/skills/sin-skill-md"), { recursive: true }); // cuenta, pero marcada rota
   writeFileSync(join(home, ".agents/.skill-lock.json"), JSON.stringify({ skills: { humanizer: { source: "blader/humanizer" } } }));
   mkdirSync(join(home, ".codex"));
   const d = detect({ home, cwd });
   assert.deepEqual(d.agents, ["claude-code", "codex"]); // basta con que exista la carpeta del agente
-  assert.deepEqual(Object.keys(d.globalSkills), ["humanizer"]);
+  assert.deepEqual(Object.keys(d.globalSkills), ["humanizer", "sin-skill-md"]);
   assert.deepEqual(d.globalSkills.humanizer, { dirs: ["~/.claude/skills"], source: "blader/humanizer" });
+  // Una carpeta sin SKILL.md no puede quedar invisible: existe y doctor tiene que avisar.
+  assert.deepEqual(d.globalSkills["sin-skill-md"], { dirs: ["~/.agents/skills"], broken: ["~/.agents/skills"], source: null });
   assert.equal(d.folder.empty, true);
 });
 
@@ -770,6 +772,69 @@ test("doctor avisa si hay dos arranques de tk y --fix deja uno sin tocar los dem
   assert.ok(doctor(cwd, MAINT).ok.some((l) => /ruta fija/.test(l)));
 });
 
+test("doctor conserva un arranque por matcher: startup y resume no se tapan", () => {
+  const cwd = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const settings = join(cwd, ".claude/settings.json");
+  const hook = hookCommand("/opt/tk/bin/tk");
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [
+    { matcher: "startup", hooks: [{ type: "command", command: "tk start" }] },
+    { matcher: "resume", hooks: [{ type: "command", command: "tk start" }] },
+  ] } }, null, 2) + "\n");
+
+  const r = doctor(cwd, { ...MAINT, fix: true });
+  const after = JSON.parse(readFileSync(settings, "utf8"));
+  assert.deepEqual(after.hooks.SessionStart.map((e) => [e.matcher, e.hooks.map((h) => h.command)]), [
+    ["startup", [hook]],
+    ["resume", [hook]],
+  ], "los dos matchers son eventos distintos y cada uno conserva su arranque");
+  assert.ok(r.fixed.some((f) => /un arranque de tk por matcher/.test(f)), r.fixed.join("\n"));
+
+  const despues = doctor(cwd, MAINT);
+  assert.ok(despues.ok.some((l) => /por matcher, por ruta fija/.test(l)), despues.warnings.join("\n"));
+  assert.ok(!despues.warnings.some((w) => /repite el arranque/.test(w)), despues.warnings.join("\n"));
+});
+
+test("doctor --fix deja un solo arranque por matcher y converge con dos comandos distintos", () => {
+  const cwd = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const settings = join(cwd, ".claude/settings.json");
+  const hook = hookCommand("/opt/tk/bin/tk");
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [
+    { hooks: [
+      { type: "command", command: "cd /x && tk start && ./notify.sh" },
+      { type: "command", command: "tk start 2>/dev/null" },
+    ] },
+  ] } }, null, 2) + "\n");
+
+  const antes = doctor(cwd, MAINT);
+  assert.ok(antes.warnings.some((w) => /repite el arranque de tk 2 veces/.test(w)), antes.warnings.join("\n"));
+
+  const r = doctor(cwd, { ...MAINT, fix: true });
+  const after = JSON.parse(readFileSync(settings, "utf8"));
+  assert.deepEqual(after.hooks.SessionStart[0].hooks.map((h) => h.command), [`cd /x && { ${hook}; } && ./notify.sh`]);
+  assert.ok(r.fixed.some((f) => /1 copia\(s\) repetida\(s\) fuera/.test(f)), r.fixed.join("\n"));
+
+  // El doctor siguiente ya no avisa: --fix converge en una pasada.
+  const despues = doctor(cwd, MAINT);
+  assert.ok(!despues.warnings.some((w) => /repite el arranque de tk/.test(w)), despues.warnings.join("\n"));
+  assert.ok(despues.ok.some((l) => /ruta fija/.test(l)), despues.warnings.join("\n"));
+});
+
+test("spliceTkHook deja la redirección sobre el bloque de tk", () => {
+  const hook = hookCommand("/opt/tk/bin/tk");
+  assert.equal(spliceTkHook("tk start 2>/dev/null", hook), `{ ${hook}; } 2>/dev/null`);
+  assert.equal(spliceTkHook("tk start >/tmp/brief.log 2>&1", hook), `{ ${hook}; } >/tmp/brief.log 2>&1`);
+
+  const cwd = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const settings = join(cwd, ".claude/settings.json");
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "tk start 2>/dev/null" }] }] } }, null, 2) + "\n");
+  doctor(cwd, { ...MAINT, fix: true });
+  assert.equal(JSON.parse(readFileSync(settings, "utf8")).hooks.SessionStart[0].hooks[0].command, `{ ${hook}; } 2>/dev/null`);
+  assert.ok(doctor(cwd, MAINT).ok.some((l) => /dentro de un comando compuesto/.test(l)));
+});
+
 test("spliceTkHook no reescribe lo que no sabe separar", () => {
   const hook = hookCommand("/opt/tk/bin/tk");
   assert.equal(spliceTkHook("cd /x && tk start && ./notify.sh", hook), `cd /x && { ${hook}; } && ./notify.sh`);
@@ -932,6 +997,73 @@ test("doctor no trata las skills del proyecto como si fueran globales", () => {
   doctor(cwd, { ...MAINT, home, globalSkills: {}, fix: true });
   const despues = JSON.parse(readFileSync(lockP, "utf8")).skills.find((s) => s.id === "cierre");
   assert.equal(despues.hash, null, "el arreglo de globales no rellena el hash de una skill del proyecto");
+});
+
+test("doctor avisa de una tercera copia sin SKILL.md en vez de taparla", () => {
+  const cwd = tmp(), home = tmp();
+  for (const rel of [".claude/skills/humanizer", ".agents/skills/humanizer"]) {
+    mkdirSync(join(home, rel), { recursive: true });
+    writeFileSync(join(home, rel, "SKILL.md"), "v1\n");
+  }
+  mkdirSync(join(home, ".codex/skills/humanizer"), { recursive: true }); // la tercera copia, rota
+  const gs = () => detectGlobalSkills(home);
+  execute(newConfig(), catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
+  const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
+  assert.ok(r.warnings.some((w) => /humanizer: la copia ~\/\.codex\/skills no tiene SKILL\.md/.test(w)), r.warnings.join("\n"));
+});
+
+test("doctor --fix rellena el hash de una global con revisión y luego compara sus copias", () => {
+  const cwd = tmp(), home = tmp();
+  mkdirSync(join(home, ".claude/skills/humanizer"), { recursive: true });
+  writeFileSync(join(home, ".claude/skills/humanizer/SKILL.md"), "v1\n");
+  const gs = () => detectGlobalSkills(home);
+  execute(newConfig(), catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
+  const lockP = join(cwd, "toolkit.lock.json");
+  const lock = JSON.parse(readFileSync(lockP, "utf8"));
+  Object.assign(lock.skills.find((s) => s.id === "humanizer"), { scope: "global", estado: "global", revision: "a".repeat(40), hash: null });
+  writeFileSync(lockP, JSON.stringify(lock, null, 2) + "\n");
+
+  const antes = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
+  assert.ok(antes.warnings.some((w) => /humanizer: el lock no anota el hash/.test(w)), antes.warnings.join("\n"));
+
+  doctor(cwd, { ...MAINT, home, globalSkills: gs(), fix: true });
+  const despues = JSON.parse(readFileSync(lockP, "utf8")).skills.find((s) => s.id === "humanizer");
+  assert.equal(despues.hash, hashDir(join(home, ".claude/skills/humanizer")));
+  assert.equal(despues.revision, "a".repeat(40), "la revisión no se toca");
+
+  // Con hash, la copia se compara como cualquier otra: si cambia, avisa.
+  writeFileSync(join(home, ".claude/skills/humanizer/SKILL.md"), "v2\n");
+  const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
+  assert.ok(r.warnings.some((w) => /humanizer: la copia ~\/\.claude\/skills no coincide con el hash del lock/.test(w)), r.warnings.join("\n"));
+});
+
+test("doctor agrupa por skill las copias divergentes y dice cuántas son", () => {
+  const cwd = tmp(), home = tmp();
+  for (const rel of [".claude/skills/humanizer", ".agents/skills/humanizer"]) {
+    mkdirSync(join(home, rel), { recursive: true });
+    writeFileSync(join(home, rel, "SKILL.md"), "v1\n");
+  }
+  const gs = () => detectGlobalSkills(home);
+  const cfg = configFromFlags(catalog, { preset: "landing", modules: [], options: {}, skills: [], design: { kind: "reference" } }, { agents: ["claude-code", "codex", "hermes-agent"], globalSkills: gs() }, { chosen: null });
+  execute(cfg, catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
+  for (const rel of [".claude/skills/humanizer", ".agents/skills/humanizer"]) writeFileSync(join(home, rel, "SKILL.md"), "v2\n");
+  const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
+  const avisos = r.warnings.filter((w) => /humanizer/.test(w));
+  assert.equal(avisos.length, 1, avisos.join("\n"));
+  assert.match(avisos[0], /2 copias no coinciden con el hash del lock \(~\/\.claude\/skills, ~\/\.agents\/skills\)/);
+});
+
+test("tk doctor --strict sale con 1 si solo hay avisos; sin --strict sigue en 0", () => {
+  const cwd = tmp(), home = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  writeFileSync(join(cwd, ".agents/skills/cierre/SKILL.md"), "editada\n"); // un aviso real, no un error
+  const env = { ...process.env, TOOLKIT_HOME: home };
+  const libre = spawnSync(process.execPath, [join(ROOT, "bin/tk.mjs"), "doctor"], { cwd, encoding: "utf8", env });
+  assert.equal(libre.status, 0, libre.stdout + libre.stderr);
+  assert.match(libre.stdout, /aviso\(s\) que revisar/);
+  const estricto = spawnSync(process.execPath, [join(ROOT, "bin/tk.mjs"), "doctor", "--strict"], { cwd, encoding: "utf8", env });
+  assert.equal(estricto.status, 1, estricto.stdout + estricto.stderr);
+  assert.match(estricto.stdout, /aviso\(s\) que revisar/);
 });
 
 test("AGENTS.md fija la versión probada de shadcn como devDependency", () => {

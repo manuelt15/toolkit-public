@@ -1,5 +1,6 @@
 // Del catálogo + lo elegido + lo detectado, a qué módulos y skills tocan. Lógica pura:
 // sin E/S, para poder testearla entera.
+import { hasUsableCopy } from "./detect.mjs";
 
 export const NIVELES = ["incluida", "obligatoria", "recomendada", "opcional"];
 
@@ -54,7 +55,7 @@ export function planSkills(catalog, { modules, options = {}, globalSkills = {} }
     verificado: s.verificado ?? null,
     aviso: s.aviso ?? null,
     porModulos: (s.cuando?.modulos ?? []).filter((m) => modules.includes(m)),
-    global: globalSkills[s.id] ?? null,
+    global: hasUsableCopy(globalSkills[s.id]) ? globalSkills[s.id] : null,
   });
 
   const kept = picked.filter((s) => !covered.has(s.id));

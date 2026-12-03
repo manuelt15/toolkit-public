@@ -28,7 +28,7 @@ const HELP = `Uso: tk [new|start|close] [opciones]
   tk skills              catálogo agrupado con estado (proyecto, global, pendiente)
   tk skills add <id>     añade una skill al proyecto (con --install todos ejecuta su comando)
   tk skills remove <id>  la quita del proyecto (las del flujo no se quitan)
-  tk doctor [--fix]      comprueba el proyecto contra el lock; --fix repara lo local
+  tk doctor [--fix] [--strict]  comprueba el proyecto contra el lock; --strict sale 1 si hay avisos
 
 tk new:
 
@@ -79,6 +79,7 @@ async function main(argv) {
       slug: { type: "string" },
       commit: { type: "boolean", default: false },
       fix: { type: "boolean", default: false },
+      strict: { type: "boolean", default: false },
       profile: { type: "string" },
     },
   });
@@ -125,7 +126,7 @@ async function main(argv) {
     if (r.errors.length) console.log(`\n${r.errors.length} problema(s)${values.fix ? "" : ". Prueba tk doctor --fix"}`);
     else if (r.warnings.length) console.log(`\nSin errores; ${r.warnings.length} aviso(s) que revisar`);
     else console.log("\nTodo en orden");
-    return r.errors.length ? 1 : 0;
+    return r.errors.length || (values.strict && r.warnings.length) ? 1 : 0;
   }
   if (cmd !== "new") { console.error(`Comando desconocido: ${cmd}\n\n${HELP}`); return 2; }
   if (!["todos", "proyecto", "obligatorios", "ninguno"].includes(values.install)) { console.error("--install: todos | proyecto | obligatorios | ninguno"); return 2; }

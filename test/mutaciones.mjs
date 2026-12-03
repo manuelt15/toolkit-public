@@ -1,16 +1,19 @@
 // Arnés de mutaciones: cada mutante rompe una garantía del toolkit y la suite tiene que ponerse
 // en rojo. Se aplica uno a uno sobre el árbol, se corre `node --test` y se restaura el fichero.
-// Uso: `npm run mutaciones` (o `node test/mutaciones.mjs`). Sale 1 si alguno sobrevive.
+// Uso: `npm run mutaciones` (o `node test/mutaciones.mjs`). Sale 1 si alguno sobrevive y 2 si el
+// arnés no puede fiarse del resultado (árbol sucio, línea base roja o mutante que rompe la carga).
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawn } from "node:child_process";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const TESTS = readdirSync(join(ROOT, "test")).filter((f) => f.endsWith(".test.mjs")).sort().map((f) => join("test", f));
+// Los tests del propio arnés quedan fuera: si corren con un mutante aplicado, su comprobación
+// de fragmentos mata a todos los mutantes por la razón equivocada.
+const TESTS = readdirSync(join(ROOT, "test")).filter((f) => f.endsWith(".test.mjs") && f !== "mutaciones-arnes.test.mjs").sort().map((f) => join("test", f));
 
 // file: fichero mutado · old/new: sustitución exacta (la primera que aparezca)
-const MUTANTES = [
+export const MUTANTES = [
   { id: "shq-sin-comillas", file: "src/project.mjs", desc: "rutas con espacios o comillas rompen el hook",
     old: "const shq = (s) => (/^[\\w@%+=:,./-]+$/.test(s) ? s :", new: "const shq = (s) => (true ? s :" },
   { id: "fix-reescribe-todos", file: "src/maintain.mjs", desc: "--fix reescribe tambien hooks que no son de tk",
@@ -42,11 +45,11 @@ const MUTANTES = [
     old: "const dir = propia ? join(root, \"assets/skills\", s.id) : globalSkillDir(home, s.id);",
     new: "const dir = globalSkillDir(home, s.id);" },
   { id: "doctor-instalada-sin-hash", file: "src/maintain.mjs", desc: "una global instalada sin hash se avisa como lock antiguo",
-    old: "if (s.estado === \"instalada\" || s.hash || s.revision) continue;",
-    new: "if (s.hash || s.revision) continue;" },
+    old: "if (s.estado === \"instalada\" || s.hash) continue;",
+    new: "if (s.hash) continue;" },
   { id: "doctor-scope-global", file: "src/maintain.mjs", desc: "el bucle global se traga tambien skills de proyecto",
-    old: "for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === \"global\")) {",
-    new: "for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {" },
+    old: "for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === \"global\")) {\n    const propia = catalog.skills[s.id].origen === \"propia\";",
+    new: "for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {\n    const propia = catalog.skills[s.id].origen === \"propia\";" },
   { id: "tkbin-constante", file: "bin/tk.mjs", desc: "el CLI genera el hook con tk a secas (PATH)",
     old: "const TK_BIN = resolve(process.argv[1] ?? \"tk\");", new: "const TK_BIN = \"tk\";" },
   { id: "buildops-sin-guarda", file: "src/project.mjs", desc: "buildOps acepta no tener tkBin y escribe un hook roto",
@@ -62,37 +65,116 @@ const MUTANTES = [
     old: "npm install -D shadcn@^4.23.0\nnpx shadcn init --base radix", new: "npx shadcn init --base radix" },
 ];
 
+// ── Lectura del resultado de node --test ─────────────────────────────────────
+// Exportado para poder comprobar el criterio sin lanzar el arnés entero.
+
+export function contar(salida) {
+  const num = (re) => {
+    const m = salida.match(re);
+    return m ? Number(m[1]) : null;
+  };
+  return { pass: num(/^[ℹ#]\s*pass\s+(\d+)/m), fail: num(/^[ℹ#]\s*fail\s+(\d+)/m) };
+}
+
+export function testsRojos(salida) {
+  return [...new Set(salida.split("\n").filter((l) => l.startsWith("✖ ")).map((l) => l.slice(2).replace(/ \(\d+(\.\d+)?ms\)$/, "")))];
+}
+
+// Un mutante solo está muerto si la suite falló con al menos una aserción y un test con nombre.
+// Un módulo que no carga, un proceso sin código o un fallo sin nombre son fallos del arnés.
+const ROTO = /\bSyntaxError\b|ERR_MODULE_NOT_FOUND|Cannot find module/;
+
+export function clasificar({ status, stdout, stderr }) {
+  const salida = `${stdout ?? ""}${stderr ?? ""}`;
+  if (status === null) return { estado: "ARNES", motivo: "el proceso terminó sin código (señal o crash)" };
+  if (ROTO.test(salida)) return { estado: "ARNES", motivo: "el mutante rompe la carga de un módulo (SyntaxError o módulo no encontrado)" };
+  const { pass, fail } = contar(salida);
+  if (pass === null || fail === null) return { estado: "ARNES", motivo: "no se pudo leer el resumen de node --test" };
+  if (fail === 0) return { estado: "SURVIVES", pass, fail, rojos: [] };
+  const rojos = testsRojos(salida);
+  if (!rojos.length) return { estado: "ARNES", motivo: "hay fallos pero ningún test con nombre" };
+  return { estado: "KILLED", pass, fail, rojos };
+}
+
+// ── Ejecución ───────────────────────────────────────────────────────────────
+
 let enCurso = null;
 const restaurar = () => { if (enCurso) writeFileSync(enCurso.path, enCurso.text); enCurso = null; };
-process.on("SIGINT", () => { restaurar(); process.exit(130); });
-process.on("SIGTERM", () => { restaurar(); process.exit(143); });
 
-const filas = [];
-for (const m of MUTANTES) {
-  const path = join(ROOT, m.file);
-  const original = readFileSync(path, "utf8");
-  if (!original.includes(m.old)) {
-    filas.push([m.id, "NO_MATCH", m.file, "el código ya no contiene el fragmento del mutante"]);
-    continue;
+// `spawn` asíncrono (no spawnSync): el event loop sigue vivo y el handler de señal restaura
+// el fichero antes de salir, incluso si la señal llega mientras corre la suite.
+function runSuite() {
+  return new Promise((listo) => {
+    const hijo = spawn(process.execPath, ["--test", ...TESTS], { cwd: ROOT });
+    let stdout = "", stderr = "";
+    hijo.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
+    hijo.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+    hijo.on("error", (e) => listo({ status: null, stdout, stderr: `${stderr}${e.message}` }));
+    hijo.on("close", (status) => listo({ status, stdout, stderr }));
+  });
+}
+
+async function main() {
+  process.on("SIGINT", () => { restaurar(); process.exit(130); });
+  process.on("SIGTERM", () => { restaurar(); process.exit(143); });
+
+  const git = spawn("git", ["status", "--porcelain"], { cwd: ROOT });
+  let sucio = "";
+  git.stdout.setEncoding("utf8").on("data", (d) => { sucio += d; });
+  const gitStatus = await new Promise((listo) => git.on("close", listo));
+  if (gitStatus !== 0) { console.error("No se pudo comprobar git: el arnés necesita un repo limpio."); process.exit(2); }
+  if (sucio.trim()) {
+    console.error("Árbol sucio: el arnés escribe mutantes sobre el repo y no puede distinguir tus cambios de los suyos.");
+    console.error(sucio.trim());
+    process.exit(2);
   }
-  enCurso = { path, text: original };
-  writeFileSync(path, original.replace(m.old, m.new));
+
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, ["--test", ...TESTS], { cwd: ROOT, encoding: "utf8" });
-  const salida = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  restaurar();
-  const rojos = [...new Set(salida.split("\n").filter((l) => l.startsWith("✖ ")).map((l) => l.slice(2).replace(/ \(\d+(\.\d+)?ms\)$/, "")))];
-  filas.push([m.id, r.status === 0 ? "SURVIVES" : "KILLED", m.file, rojos[0] ?? (r.status === 0 ? "" : "la suite falló sin nombrar test")]);
-  console.log(`${r.status === 0 ? "✗ SOBREVIVE" : "✓ muerto"}  ${m.id}  ${Date.now() - t0}ms`);
+  const base = await runSuite();
+  const resumenBase = contar(`${base.stdout}${base.stderr}`);
+  if (base.status !== 0 || resumenBase.fail !== 0 || !resumenBase.pass) {
+    console.error(`Línea base en rojo (pass=${resumenBase.pass} fail=${resumenBase.fail}): no se puede juzgar ningún mutante.`);
+    const rojos = testsRojos(`${base.stdout}${base.stderr}`);
+    if (rojos.length) console.error(rojos.join("\n"));
+    process.exit(2);
+  }
+  console.log(`Línea base verde: ${resumenBase.pass} tests en ${Date.now() - t0}ms\n`);
+
+  const filas = [];
+  for (const m of MUTANTES) {
+    const path = join(ROOT, m.file);
+    const original = readFileSync(path, "utf8");
+    if (!original.includes(m.old)) {
+      filas.push([m.id, "NO_MATCH", m.file, "el código ya no contiene el fragmento del mutante"]);
+      continue;
+    }
+    enCurso = { path, text: original };
+    writeFileSync(path, original.replace(m.old, m.new));
+    const t1 = Date.now();
+    const r = await runSuite();
+    restaurar(); // también al volver de la suite: si llegó una señal, el handler no espera
+    const res = clasificar(r);
+    if (res.estado === "ARNES") {
+      console.error(`\n✗ arnés  ${m.id}: ${res.motivo}`);
+      console.error(`  ${m.file} restaurado; revisa el mutante o la suite.`);
+      process.exit(2);
+    }
+    const detalle = res.estado === "KILLED" ? res.rojos[0] : `pass=${res.pass} fail=${res.fail}`;
+    filas.push([m.id, res.estado, m.file, detalle]);
+    console.log(`${res.estado === "KILLED" ? "✓ muerto" : "✗ SOBREVIVE"}  ${m.id}  ${Date.now() - t1}ms`);
+  }
+
+  const ancho = Math.max(...filas.map((f) => f[0].length));
+  console.log(`\n${"mutante".padEnd(ancho)}  estado     primer test en rojo`);
+  console.log("-".repeat(ancho + 40));
+  for (const [id, estado, , test] of filas) console.log(`${id.padEnd(ancho)}  ${estado.padEnd(10)} ${test}`);
+  const malos = filas.filter((f) => f[1] !== "KILLED");
+  console.log(`\n${filas.length - malos.length}/${filas.length} mutantes muertos`);
+  if (malos.length) {
+    console.log(`Pendientes: ${malos.map((f) => `${f[0]} (${f[1]})`).join(", ")}`);
+    process.exitCode = 1;
+  }
 }
 
-const ancho = Math.max(...filas.map((f) => f[0].length));
-console.log(`\n${"mutante".padEnd(ancho)}  estado     primer test en rojo`);
-console.log("-".repeat(ancho + 40));
-for (const [id, estado, , test] of filas) console.log(`${id.padEnd(ancho)}  ${estado.padEnd(10)} ${test}`);
-const malos = filas.filter((f) => f[1] !== "KILLED");
-console.log(`\n${filas.length - malos.length}/${filas.length} mutantes muertos`);
-if (malos.length) {
-  console.log(`Pendientes: ${malos.map((f) => `${f[0]} (${f[1]})`).join(", ")}`);
-  process.exitCode = 1;
-}
+const esPrincipal = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+if (esPrincipal) main().catch((e) => { restaurar(); console.error(e.message); process.exit(2); });

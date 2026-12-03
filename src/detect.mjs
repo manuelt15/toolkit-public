@@ -34,7 +34,8 @@ export function detectAgents(home) {
     .map(([id]) => id);
 }
 
-// id de skill -> { dirs: ["~/.claude/skills", ...], source: "owner/repo" | null }
+// id de skill -> { dirs: ["~/.claude/skills", ...], broken?: [...], source: "owner/repo" | null }
+// Una carpeta sin SKILL.md se cuenta igual: existe y doctor tiene que avisar de ella, no taparla.
 export function detectGlobalSkills(home) {
   const found = {};
   for (const rel of SKILL_DIRS) {
@@ -42,8 +43,11 @@ export function detectGlobalSkills(home) {
     if (!isDir(dir)) continue;
     for (const name of readdirSync(dir)) {
       if (name.startsWith(".")) continue;
-      if (!existsSync(join(dir, name, "SKILL.md"))) continue; // statSync sigue enlaces
-      (found[name] ??= { dirs: [], source: null }).dirs.push(`~/${rel}`);
+      const copy = join(dir, name);
+      if (!isDir(copy)) continue; // statSync sigue enlaces
+      const entry = (found[name] ??= { dirs: [], source: null });
+      entry.dirs.push(`~/${rel}`);
+      if (!existsSync(join(copy, "SKILL.md"))) (entry.broken ??= []).push(`~/${rel}`);
     }
   }
   // El lock de `npx skills` dice de qué repo salió cada una (y el commit, en los locks v2)
@@ -57,6 +61,9 @@ export function detectGlobalSkills(home) {
   } catch { /* sin lock: no pasa nada */ }
   return found;
 }
+
+// ¿Hay al menos una copia usable? Una carpeta sin SKILL.md se reporta, pero no cuenta como instalada.
+export const hasUsableCopy = (g) => Boolean(g && (g.dirs ?? []).some((rel) => !(g.broken ?? []).includes(rel)));
 
 // Carpeta de la copia global de una skill (la primera instalada), para poder hashearla.
 // Solo lee: no la modifica ni la mueve.
