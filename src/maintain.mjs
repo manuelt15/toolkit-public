@@ -166,6 +166,35 @@ function appendPending(cwd, line) {
 
 // ── tk doctor ───────────────────────────────────────────────────────────────
 
+// Forma de una invocación de `tk start`: con o sin ruta, entre comillas y con `node` delante.
+const TK_WORD = String.raw`(?:"[^"\n]*tk(?:\.mjs)?"|'[^'\n]*tk(?:\.mjs)?'|(?:[\w@%+=:,.\/~-]*\/)?tk(?:\.mjs)?)`;
+const TK_START = new RegExp(String.raw`^(?:node\s+)?${TK_WORD}\s+start((?:\s+\d?>>?\S+)*)$`);
+// Arranque envuelto en su guard (`[ -x ... ]` o `command -v tk`) y nada más.
+const TK_WRAPPED = new RegExp(String.raw`^(?:command -v tk\b[^;]*|\[\s*-x\s+[^\]]+\])\s*&&\s*(?:node\s+)?${TK_WORD}\s+start(?:\s*\|\|\s*true)?$`);
+
+/**
+ * Reemplaza solo la invocación de `tk start` dentro de un comando, dejando intacta la
+ * envoltura (`cd ... &&`, `./notify.sh`, redirecciones). Devuelve null si no hay una única
+ * invocación reconocible: entonces doctor avisa y no reescribe, en vez de llevarse lo demás.
+ */
+export function spliceTkHook(command, hook) {
+  if (command.includes(hook)) return command; // ya apunta a esta ruta: no hay nada que tocar
+  const whole = command.trim();
+  const solo = whole.match(TK_START);
+  if (solo) return solo[1] ? `${hook} ${solo[1].trim()}` : hook;
+  if (TK_WRAPPED.test(whole)) return hook;
+  const parts = command.split(/(&&|\|\||;)/);
+  const hits = [];
+  for (let i = 0; i < parts.length; i += 2) if (TK_START.test(parts[i].trim())) hits.push(i);
+  if (hits.length !== 1) return null;
+  const i = hits[0];
+  let from = i, to = i;
+  // El guard que precede (`[ -x ... ] && tk start`) es parte del arranque y se sustituye con él.
+  if (i >= 2 && parts[i - 1] === "&&" && /^\[\s*-x\s+[^\]]+\]$/.test(parts[i - 2].trim())) { from = i - 2; to = i; }
+  else if (i >= 2 && parts[i - 1] === "&&" && /^command -v tk\b/.test(parts[i - 2].trim())) { from = i - 2; to = i; }
+  return [...parts.slice(0, from), ` { ${hook}; } `, ...parts.slice(to + 1)].join("");
+}
+
 export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true, tkBin = null, home = null, globalSkills = null }) {
   const res = { errors: [], warnings: [], fixed: [], ok: [] };
   let lock;
@@ -226,6 +255,25 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   // Globales: viven fuera del repo y las instala otra herramienta, así que el lock solo puede
   // dar fe de lo que había en la máquina. Se avisa si ya no están o si no anotan de dónde salieron.
   let lockChanged = false;
+  // El lock anota el hash de la copia que se vio al montar. Una misma skill puede vivir en
+  // .claude/skills y en .agents/skills: hay que mirar todas, no solo la primera. Un desajuste
+  // es un aviso (versión distinta o editada a mano); --fix no lo tapa.
+  for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "global" && typeof x.hash === "string")) {
+    for (const rel of globalSkills?.[s.id]?.dirs ?? []) {
+      if (!home) continue;
+      const dir = join(home, rel.replace(/^~\//, ""), s.id);
+      if (!existsSync(join(dir, "SKILL.md"))) continue;
+      if (hashDir(dir) === s.hash) continue;
+      res.warnings.push(`Skill ${s.id}: la copia ${rel} no coincide con el hash del lock (otra versión o editada a mano); doctor no la pisa`);
+    }
+  }
+  // Y la revisión: si la máquina instaló otro commit, el lock ya no la describe.
+  for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "global" && typeof x.revision === "string")) {
+    const commit = globalSkills?.[s.id]?.commit;
+    if (commit && commit !== s.revision) {
+      res.warnings.push(`Skill ${s.id}: el lock anota la revisión ${s.revision.slice(0, 7)} y la copia instalada es del commit ${commit.slice(0, 7)}`);
+    }
+  }
   for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "global")) {
     const propia = catalog.skills[s.id].origen === "propia";
     const step = externalSteps(catalog, [{ id: s.id }], lock.agentes ?? [])[0];
@@ -255,20 +303,42 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         return (JSON.parse(t).hooks?.SessionStart ?? []).flatMap((e) => e.hooks ?? []).filter((h) => typeof h.command === "string" && isTkHook(h.command));
       } catch { return null; }
     };
+    const fixable = (t) => {
+      const json = JSON.parse(t);
+      for (const e of json.hooks.SessionStart) for (const h of e.hooks ?? []) if (typeof h.command === "string" && isTkHook(h.command)) h.command = spliceTkHook(h.command, hook) ?? h.command;
+      return JSON.stringify(json, null, 2) + "\n";
+    };
     const found = text ? tkHooks(text) : [];
     if (hook && found?.length === 1 && found[0].command === hook) res.ok.push("Hook de Claude con tk start, por ruta fija");
     else if (!text) {
       if (fix && settings && hook) { writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: hook }] }] } }, null, 2) + "\n"); res.fixed.push(".claude/settings.json con el hook"); }
       else res.warnings.push("Falta .claude/settings.json con el hook de tk start");
     }
+    // Varios arranques de tk: uno puede quedar sin arreglar y el brief se ejecuta de más.
+    else if (found && found.length > 1) {
+      if (fix && settings && hook) {
+        const json = JSON.parse(text);
+        const seen = new Set();
+        for (const e of json.hooks.SessionStart ?? []) {
+          e.hooks = (e.hooks ?? []).filter((h) => {
+            if (typeof h.command !== "string" || !isTkHook(h.command)) return true;
+            h.command = spliceTkHook(h.command, hook) ?? h.command;
+            if (seen.has(h.command)) return false; // copia exacta: sobra
+            seen.add(h.command);
+            return true;
+          });
+        }
+        writeFileSync(settings, JSON.stringify(json, null, 2) + "\n");
+        res.fixed.push(".claude/settings.json: un solo arranque de tk, por ruta fija");
+      }
+      else res.warnings.push(`.claude/settings.json repite el arranque de tk ${found.length} veces; deja uno${hook ? `, por ${tkBin}` : ""}`);
+    }
     // Un hook que resuelve `tk` en el PATH ejecuta cada sesión el tk que aparezca antes
     else if (hook && found?.length) {
-      const fixable = (t) => {
-        const json = JSON.parse(t);
-        for (const e of json.hooks.SessionStart) for (const h of e.hooks ?? []) if (typeof h.command === "string" && isTkHook(h.command)) h.command = hook;
-        return JSON.stringify(json, null, 2) + "\n";
-      };
-      if (fix && settings) { writeFileSync(settings, fixable(text)); res.fixed.push(".claude/settings.json: el hook fija la ruta de tk"); }
+      const next = spliceTkHook(found[0].command, hook);
+      if (next === null) res.warnings.push(`.claude/settings.json: no se puede aislar la llamada a tk en \`${found[0].command}\`; no se reescribe, revísalo a mano`);
+      else if (next === found[0].command) res.ok.push("Hook de Claude con tk start, por ruta fija (dentro de un comando compuesto)");
+      else if (fix && settings) { writeFileSync(settings, fixable(text)); res.fixed.push(".claude/settings.json: el hook fija la ruta de tk, sin tocar el resto del comando"); }
       else res.warnings.push(`.claude/settings.json: el hook llama a tk sin pasar por ${tkBin}; tk doctor --fix lo reescribe`);
     }
     else res.warnings.push(text ? ".claude/settings.json sin hook de tk start: añádelo a mano si quieres el brief automático" : "Falta .claude/settings.json con el hook de tk start");

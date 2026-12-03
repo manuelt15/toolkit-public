@@ -34,6 +34,7 @@
   "scripts": {
     "build": "node scripts/build-catalog.mjs",
     "test": "node --test test/*.test.mjs",
+    "mutaciones": "node test/mutaciones.mjs",
     "audit": "scripts/audit.sh",
     "prepublishOnly": "npm test && scripts/audit.sh --pack"
   },

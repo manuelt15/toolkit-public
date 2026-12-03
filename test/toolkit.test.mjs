@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { detect, detectGlobalSkills } from "../src/detect.mjs";
+import { detect, detectGlobalSkills, globalSkillDir } from "../src/detect.mjs";
 import { planSkills, resolveModules } from "../src/plan.mjs";
 import { configFromFlags, execute } from "../src/new.mjs";
 import { externalSteps } from "../src/external.mjs";
@@ -442,7 +442,7 @@ test("doctor: el hook que busca tk en el PATH se avisa y --fix lo fija a esta ru
 
 // ── skills y doctor ─────────────────────────────────────────────────────────
 
-import { doctor, addSkill, removeSkill, listSkills } from "../src/maintain.mjs";
+import { doctor, addSkill, removeSkill, listSkills, spliceTkHook } from "../src/maintain.mjs";
 const MAINT = { catalog, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk" };
 
 test("doctor: verde en un proyecto recién montado", () => {
@@ -523,6 +523,7 @@ test("doctor: una global sin revisión ni hash se avisa y --fix lo rellena; si f
 test("la documentación del toolkit no manda instalar shadcn@latest", () => {
   const files = [
     join(ROOT, "src/project.mjs"),
+    join(ROOT, "README.md"),
     ...readdirSync(join(ROOT, "modulos"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(ROOT, "modulos", d.name, "MODULO.md")),
     ...readdirSync(join(ROOT, "assets/skills"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(ROOT, "assets/skills", d.name, "SKILL.md")),
   ];
@@ -687,4 +688,260 @@ test("npm pack solo lleva lo de la allowlist", () => {
     assert.match(f, /^(bin|src|catalogo|modulos|arquitecturas|plantillas|assets)\/|^(package\.json|README\.md|LICENSE)$/, `no debería ir en el paquete: ${f}`);
   }
   assert.ok(files.includes("catalogo/catalog.json"));
+});
+
+// ── hook: ruta absoluta sin romper comandos ─────────────────────────────────
+
+import { hookCommand, buildOps, hashDir } from "../src/project.mjs";
+
+test("el hook entrecomilla la ruta de tk si lleva espacios o comillas", () => {
+  assert.equal(hookCommand("/opt/tk/bin/tk"), "[ -x /opt/tk/bin/tk ] && /opt/tk/bin/tk start || true");
+  assert.equal(hookCommand("/opt/mi tk/bin/tk"), "[ -x '/opt/mi tk/bin/tk' ] && '/opt/mi tk/bin/tk' start || true");
+  assert.equal(hookCommand("/tmp/o'brien/tk"), "[ -x '/tmp/o'\\''brien/tk' ] && '/tmp/o'\\''brien/tk' start || true");
+});
+
+test("buildOps no escribe un hook sin la ruta absoluta de tk", () => {
+  assert.throws(() => buildOps(newConfig(), catalog, { root: ROOT, version: "0.0.0-test" }), /tkBin/);
+});
+
+test("doctor --fix reemplaza solo la llamada a tk dentro de un comando compuesto", () => {
+  const cwd = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const settings = join(cwd, ".claude/settings.json");
+  const permisos = { allow: ["Bash(npm test)"], deny: ["Read(.env)"] };
+  const original = {
+    model: "opus",
+    permissions: permisos,
+    hooks: {
+      SessionStart: [
+        { matcher: "", hooks: [{ type: "command", command: "cd /x && tk start && ./notify.sh" }] },
+        { hooks: [{ type: "command", command: "./otro-hook.sh --aviso" }] },
+      ],
+    },
+  };
+  writeFileSync(settings, JSON.stringify(original, null, 2) + "\n");
+
+  const r = doctor(cwd, { ...MAINT, fix: true });
+  const after = JSON.parse(readFileSync(settings, "utf8"));
+  assert.equal(after.model, "opus");
+  assert.deepEqual(after.permissions, permisos);
+  assert.equal(after.hooks.SessionStart[0].hooks.length, 1);
+  assert.equal(
+    after.hooks.SessionStart[0].hooks[0].command,
+    "cd /x && { [ -x /opt/tk/bin/tk ] && /opt/tk/bin/tk start || true; } && ./notify.sh",
+  );
+  assert.equal(after.hooks.SessionStart[1].hooks[0].command, "./otro-hook.sh --aviso", "un hook ajeno no se toca");
+  assert.ok(r.fixed.some((f) => /sin tocar el resto del comando/.test(f)), r.fixed.join("\n"));
+
+  // Doctor ya lo da por bueno: el arranque está dentro, por ruta fija
+  const despues = doctor(cwd, MAINT);
+  assert.ok(despues.ok.some((l) => /ruta fija \(dentro de un comando compuesto\)/.test(l)), despues.warnings.join("\n"));
+});
+
+test("doctor no confunde con hook de tk un comando que solo menciona tk", () => {
+  const cwd = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const settings = join(cwd, ".claude/settings.json");
+  const ajeno = 'echo "tk"; npm start';
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: ajeno }] }] } }, null, 2) + "\n");
+  const r = doctor(cwd, { ...MAINT, fix: true });
+  assert.ok(r.warnings.some((w) => /sin hook de tk start/.test(w)), r.warnings.join("\n"));
+  assert.equal(JSON.parse(readFileSync(settings, "utf8")).hooks.SessionStart[0].hooks[0].command, ajeno);
+});
+
+test("doctor avisa si hay dos arranques de tk y --fix deja uno sin tocar los demás", () => {
+  const cwd = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const settings = join(cwd, ".claude/settings.json");
+  const hook = "[ -x /opt/tk/bin/tk ] && /opt/tk/bin/tk start || true";
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [
+    { hooks: [{ type: "command", command: hook }, { type: "command", command: "./otro.sh" }] },
+    { hooks: [{ type: "command", command: hook }] },
+  ] } }, null, 2) + "\n");
+
+  const antes = doctor(cwd, MAINT);
+  assert.ok(antes.warnings.some((w) => /repite el arranque de tk 2 veces/.test(w)), antes.warnings.join("\n"));
+  assert.ok(!antes.ok.some((l) => /ruta fija/.test(l)), "dos hooks no pueden darse por buenos");
+
+  doctor(cwd, { ...MAINT, fix: true });
+  const after = JSON.parse(readFileSync(settings, "utf8"));
+  const comandos = after.hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command));
+  assert.deepEqual(comandos, [hook, "./otro.sh"]);
+  assert.ok(doctor(cwd, MAINT).ok.some((l) => /ruta fija/.test(l)));
+});
+
+test("spliceTkHook no reescribe lo que no sabe separar", () => {
+  const hook = hookCommand("/opt/tk/bin/tk");
+  assert.equal(spliceTkHook("cd /x && tk start && ./notify.sh", hook), `cd /x && { ${hook}; } && ./notify.sh`);
+  assert.equal(spliceTkHook("command -v tk >/dev/null 2>&1 && tk start || true", hook), hook);
+  assert.equal(spliceTkHook("tk start && tk start && ./x.sh", hook), null, "dos llamadas: no se adivina");
+  assert.equal(spliceTkHook("echo tk; npm start", hook), null);
+});
+
+test("el CLI escribe el hook con la ruta de su propio bin/tk.mjs, no con un tk del PATH", () => {
+  const cwd = tmp(), home = tmp(), fake = tmp();
+  writeFileSync(join(fake, "tk"), `#!/bin/sh\ntouch "${join(home, "tk-falso-usado")}"\n`, { mode: 0o755 });
+  const r = spawnSync(process.execPath, [join(ROOT, "bin/tk.mjs"), "--preset", "landing", "--yes"], {
+    cwd, encoding: "utf8", env: { ...process.env, TOOLKIT_HOME: home, PATH: `${fake}:${process.env.PATH}` },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const cmd = JSON.parse(readFileSync(join(cwd, ".claude/settings.json"), "utf8")).hooks.SessionStart[0].hooks[0].command;
+  assert.ok(cmd.includes(join(ROOT, "bin/tk.mjs")), cmd);
+  assert.doesNotMatch(cmd, /\[ -x tk \]|&& tk start/);
+  // Y al ejecutarlo, no llama al tk falso que va delante en el PATH
+  spawnSync("sh", ["-c", cmd], { cwd, encoding: "utf8", env: { ...process.env, TOOLKIT_HOME: home, PATH: `${fake}:${process.env.PATH}` } });
+  assert.ok(!existsSync(join(home, "tk-falso-usado")));
+});
+
+// ── skills globales: hash de todas las copias, revisión de la máquina ──────
+
+test("una revisión del lock de skills solo vale si es un sha de 40 caracteres", () => {
+  const home = tmp();
+  const skills = { corto: "a".repeat(7), largo: "b".repeat(41), bueno: "c".repeat(40), basura: "no-es-un-sha" };
+  for (const id of Object.keys(skills)) {
+    mkdirSync(join(home, ".claude/skills", id), { recursive: true });
+    writeFileSync(join(home, ".claude/skills", id, "SKILL.md"), "x\n");
+  }
+  mkdirSync(join(home, ".agents"), { recursive: true });
+  writeFileSync(join(home, ".agents/.skill-lock.json"), JSON.stringify({ skills: Object.fromEntries(Object.entries(skills).map(([id, commit]) => [id, { commit }])) }));
+  const { globalSkills } = detect({ home, cwd: tmp() });
+  assert.equal(globalSkills.corto.commit, undefined);
+  assert.equal(globalSkills.largo.commit, undefined);
+  assert.equal(globalSkills.basura.commit, undefined);
+  assert.equal(globalSkills.bueno.commit, "c".repeat(40));
+});
+
+test("globalSkillDir ignora una carpeta sin SKILL.md y sin home no inventa ruta", () => {
+  const home = tmp();
+  mkdirSync(join(home, ".claude/skills/vacia"), { recursive: true });
+  assert.equal(globalSkillDir(home, "vacia"), null);
+  mkdirSync(join(home, ".agents/skills/vacia"), { recursive: true });
+  writeFileSync(join(home, ".agents/skills/vacia/SKILL.md"), "x\n");
+  assert.equal(globalSkillDir(home, "vacia"), join(home, ".agents/skills/vacia"));
+  assert.equal(globalSkillDir(null, "vacia"), null);
+});
+
+test("el lock anota la revisión que hay en la máquina, no la que traía la config", () => {
+  const cwd = tmp(), home = tmp();
+  mkdirSync(join(home, ".claude/skills/humanizer"), { recursive: true });
+  writeFileSync(join(home, ".claude/skills/humanizer/SKILL.md"), "x\n");
+  mkdirSync(join(home, ".agents"), { recursive: true });
+  writeFileSync(join(home, ".agents/.skill-lock.json"), JSON.stringify({ skills: { humanizer: { commit: "a".repeat(40) } } }));
+  const cfg = newConfig();
+  cfg.skills.find((s) => s.id === "humanizer").revision = "f".repeat(40);
+  execute(cfg, catalog, { cwd, ...ROOTS, home, globalSkills: detectGlobalSkills(home), dryRun: false, log: quiet });
+  const lock = JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
+  assert.equal(lock.skills.find((s) => s.id === "humanizer").revision, "a".repeat(40));
+});
+
+test("una skill propia anotada como global guarda el hash de lo que reparte el toolkit", () => {
+  const cwd = tmp();
+  const cfg = newConfig();
+  const propia = cfg.skills.find((s) => s.id === "nuevo-proyecto");
+  assert.ok(propia && propia.scope === "global");
+  execute(cfg, catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const esperado = hashDir(join(ROOT, "assets/skills/nuevo-proyecto"));
+  assert.equal(propia.hash, esperado, "annotateGlobals deja anotado el hash");
+  const lock = JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
+  assert.equal(lock.skills.find((s) => s.id === "nuevo-proyecto").hash, esperado);
+});
+
+test("doctor compara el hash con todas las copias de la skill, no solo con la primera", () => {
+  const cwd = tmp(), home = tmp();
+  for (const rel of [".claude/skills/humanizer", ".agents/skills/humanizer"]) {
+    mkdirSync(join(home, rel), { recursive: true });
+    writeFileSync(join(home, rel, "SKILL.md"), "v1\n");
+  }
+  const gs = () => detectGlobalSkills(home);
+  const cfg = configFromFlags(catalog, { preset: "landing", modules: [], options: {}, skills: [], design: { kind: "reference" } }, { agents: ["claude-code", "codex", "hermes-agent"], globalSkills: gs() }, { chosen: null });
+  execute(cfg, catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
+  assert.ok(!doctor(cwd, { ...MAINT, home, globalSkills: gs() }).warnings.some((w) => /humanizer/.test(w)));
+
+  writeFileSync(join(home, ".agents/skills/humanizer/SKILL.md"), "v2\n");
+  const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
+  assert.ok(r.warnings.some((w) => /humanizer: la copia ~\/\.agents\/skills no coincide con el hash del lock/.test(w)), r.warnings.join("\n"));
+
+  // Un desajuste es un aviso: --fix no lo tapa ni reescribe la copia
+  const antes = readFileSync(join(cwd, "toolkit.lock.json"), "utf8");
+  doctor(cwd, { ...MAINT, home, globalSkills: gs(), fix: true });
+  assert.equal(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"), antes);
+  assert.equal(readFileSync(join(home, ".agents/skills/humanizer/SKILL.md"), "utf8"), "v2\n");
+});
+
+test("doctor avisa si la revisión del lock ya no es la que hay instalada", () => {
+  const cwd = tmp(), home = tmp();
+  mkdirSync(join(home, ".claude/skills/humanizer"), { recursive: true });
+  writeFileSync(join(home, ".claude/skills/humanizer/SKILL.md"), "x\n");
+  mkdirSync(join(home, ".agents"), { recursive: true });
+  const lockSkills = join(home, ".agents/.skill-lock.json");
+  writeFileSync(lockSkills, JSON.stringify({ skills: { humanizer: { commit: "a".repeat(40) } } }));
+  const gs = () => detectGlobalSkills(home);
+  execute(newConfig(), catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
+
+  writeFileSync(lockSkills, JSON.stringify({ skills: { humanizer: { commit: "b".repeat(40) } } }));
+  const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
+  assert.ok(r.warnings.some((w) => /humanizer: el lock anota la revisión aaaaaaa y la copia instalada es del commit bbbbbbb/.test(w)), r.warnings.join("\n"));
+});
+
+test("una global ya instalada sin hash no se avisa como lock antiguo", () => {
+  const cwd = tmp(), home = tmp();
+  mkdirSync(join(home, ".claude/skills/humanizer"), { recursive: true });
+  writeFileSync(join(home, ".claude/skills/humanizer/SKILL.md"), "x\n");
+  mkdirSync(join(home, ".agents"), { recursive: true });
+  writeFileSync(join(home, ".agents/.skill-lock.json"), JSON.stringify({ skills: { humanizer: { commit: "a".repeat(40) } } }));
+  const gs = () => detectGlobalSkills(home);
+  execute(newConfig(), catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
+  const lockP = join(cwd, "toolkit.lock.json");
+  const lock = JSON.parse(readFileSync(lockP, "utf8"));
+  Object.assign(lock.skills.find((s) => s.id === "humanizer"), { estado: "instalada", hash: null, revision: null });
+  writeFileSync(lockP, JSON.stringify(lock, null, 2) + "\n");
+
+  const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
+  assert.ok(r.warnings.some((w) => /humanizer: el lock no anota la revisión que se instaló/.test(w)), r.warnings.join("\n"));
+  assert.ok(!r.warnings.some((w) => /humanizer.*no anota revisión ni hash/.test(w)), r.warnings.join("\n"));
+});
+
+test("doctor rellena el hash de una propia global con lo que reparte tk, no con la copia de la máquina", () => {
+  const cwd = tmp(), home = tmp();
+  mkdirSync(join(home, ".claude/skills/nuevo-proyecto"), { recursive: true });
+  writeFileSync(join(home, ".claude/skills/nuevo-proyecto/SKILL.md"), "copia vieja de la máquina\n");
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const lockP = join(cwd, "toolkit.lock.json");
+  const lock = JSON.parse(readFileSync(lockP, "utf8"));
+  const entry = lock.skills.find((s) => s.id === "nuevo-proyecto");
+  Object.assign(entry, { estado: "global", hash: null, revision: null });
+  writeFileSync(lockP, JSON.stringify(lock, null, 2) + "\n");
+
+  doctor(cwd, { ...MAINT, home, globalSkills: detectGlobalSkills(home), fix: true });
+  const despues = JSON.parse(readFileSync(lockP, "utf8")).skills.find((s) => s.id === "nuevo-proyecto");
+  assert.equal(despues.hash, hashDir(join(ROOT, "assets/skills/nuevo-proyecto")));
+  assert.notEqual(despues.hash, hashDir(join(home, ".claude/skills/nuevo-proyecto")));
+});
+
+test("doctor no trata las skills del proyecto como si fueran globales", () => {
+  const cwd = tmp(), home = tmp();
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const lockP = join(cwd, "toolkit.lock.json");
+  const lock = JSON.parse(readFileSync(lockP, "utf8"));
+  const cierre = lock.skills.find((s) => s.id === "cierre");
+  cierre.hash = null;
+  writeFileSync(lockP, JSON.stringify(lock, null, 2) + "\n");
+
+  const r = doctor(cwd, { ...MAINT, home, globalSkills: {} });
+  assert.ok(!r.warnings.some((w) => /cierre/.test(w)), r.warnings.join("\n"));
+  doctor(cwd, { ...MAINT, home, globalSkills: {}, fix: true });
+  const despues = JSON.parse(readFileSync(lockP, "utf8")).skills.find((s) => s.id === "cierre");
+  assert.equal(despues.hash, null, "el arreglo de globales no rellena el hash de una skill del proyecto");
+});
+
+test("AGENTS.md fija la versión probada de shadcn como devDependency", () => {
+  const cwd = tmp();
+  execute(newConfig({ modules: ["diseno"], design: { kind: "reference" } }), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
+  const agents = readFileSync(join(cwd, "AGENTS.md"), "utf8");
+  assert.match(agents, /instala `shadcn@\^4\.23\.0` como devDependency/);
+  assert.match(agents, /Nada de `@latest`/);
+});
+
+test("el módulo de diseño instala la versión probada de shadcn como devDependency", () => {
+  assert.match(readFileSync(join(ROOT, "modulos/diseno/MODULO.md"), "utf8"), /npm install -D shadcn@\^4\.23\.0\nnpx shadcn init --base radix/);
 });

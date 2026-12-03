@@ -122,7 +122,9 @@ async function main(argv) {
     for (const l of r.fixed) console.log(`  + ${l}`);
     for (const l of r.warnings) console.log(`  ! ${l}`);
     for (const l of r.errors) console.log(`  ✗ ${l}`);
-    console.log(r.errors.length ? `\n${r.errors.length} problema(s)${values.fix ? "" : ". Prueba tk doctor --fix"}` : "\nTodo en orden");
+    if (r.errors.length) console.log(`\n${r.errors.length} problema(s)${values.fix ? "" : ". Prueba tk doctor --fix"}`);
+    else if (r.warnings.length) console.log(`\nSin errores; ${r.warnings.length} aviso(s) que revisar`);
+    else console.log("\nTodo en orden");
     return r.errors.length ? 1 : 0;
   }
   if (cmd !== "new") { console.error(`Comando desconocido: ${cmd}\n\n${HELP}`); return 2; }
