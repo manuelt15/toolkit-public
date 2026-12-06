@@ -4,7 +4,7 @@ Un comando para empezar un proyecto con agentes de IA (Claude Code, Codex, Herme
 pregunta qué vas a construir, propone módulos y skills explicando para qué sirve cada una,
 y deja el proyecto con un flujo de sesión (arranque y cierre) que cualquier agente sigue.
 
-**Estado:** primera versión (0.1). Puede cambiar entre versiones menores.
+**Estado:** 0.2. Puede cambiar entre versiones menores.
 
 **Web:** [toolkit-landing-delta.vercel.app](https://toolkit-landing-delta.vercel.app)
 
@@ -96,6 +96,16 @@ Si tienes reglas o identidades que quieres en todos tus proyectos, crea
 `agents_md` es un fichero junto al perfil con tus reglas: se añade a cada `AGENTS.md` en su
 propio bloque. Con identidades, `--git personal` o `--git trabajo`. Los emails nunca se
 escriben en el proyecto.
+
+## Desarrollo
+
+```bash
+npm test            # tests del CLI y del catálogo
+npm run lint        # ESLint 9
+npm run typecheck   # tsc sobre el JS (allowJs + checkJs)
+```
+
+La CI corre los tres en cada push y en cada PR.
 
 ## Condiciones
 
