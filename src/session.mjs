@@ -106,6 +106,7 @@ export function prunePending(memDir, today) {
 // ── checklist según módulos ─────────────────────────────────────────────────
 
 // Dependencia npm -> módulo que debería estar activo
+/** @type {Array<[RegExp, string]>} */
 const DEP_MODULE = [
   [/^(stripe|@stripe\/)/, "pagos"],
   [/^(resend|react-email|@react-email\/)/, "email"],
@@ -158,7 +159,7 @@ function changesSinceLastClose(cwd) {
   return { base, commits, stat, status };
 }
 
-export function close(cwd, { slug, today, log = console.log }) {
+export function close(cwd, { slug = undefined, today, log = console.log }) {
   const lock = readLock(cwd);
   if (!lock) throw new Error("No hay toolkit.lock.json: no es un proyecto del toolkit. Usa la skill cierre a mano.");
   const memDir = join(cwd, "memory");

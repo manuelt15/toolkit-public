@@ -317,7 +317,7 @@ test("start: brief con proyecto, pendientes y git", () => {
   const cwd = projectWithCommit();
   const b = startBrief(cwd);
   assert.match(b, /Proyecto: Web de prueba/);
-  assert.match(b, /Pendiente \(3 de \d+\):\n  1\. Completar `DESIGN\.md`/);
+  assert.match(b, /Pendiente \(3 de \d+\):\n {2}1\. Completar `DESIGN\.md`/);
   assert.match(b, /Git: rama main; 0 cambio\(s\) sin commitear; último commit: \w+ inicio/);
   assert.match(b, /tk close/);
 });

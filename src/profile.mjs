@@ -9,7 +9,10 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, dirname } from "node:path";
 
-export function loadProfile({ home, flag, env = process.env }) {
+/**
+ * @param {{ home: string, flag?: string, env?: Record<string, string | undefined> }} opts
+ */
+export function loadProfile({ home, flag = undefined, env = process.env }) {
   const path = flag ?? env.TOOLKIT_PROFILE ?? join(home, ".config/tk/profile.json");
   if (!existsSync(path)) {
     if (flag || env.TOOLKIT_PROFILE) throw new Error(`No encuentro el perfil: ${path}`);

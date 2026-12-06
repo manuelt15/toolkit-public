@@ -21,6 +21,7 @@ export function skillChoices(catalog, { modules, options, globalSkills }) {
  * Selección final de skills.
  * @param chosenIds  ids elegidos entre recomendadas y opcionales
  * @param alsoInProject  ids que ya están en global y se quieren también en el proyecto
+ * @returns {Array<{ id: string, scope: string, usarGlobal: boolean, estado?: string, comando?: string|null, revision?: string|null, hash?: string|null, instalado?: string }>}
  */
 export function resolveSkills(catalog, choices, chosenIds, alsoInProject = []) {
   const out = [];
@@ -64,8 +65,9 @@ export function configFromFlags(catalog, flags, detected, identity) {
   };
 }
 
-/** Escribe el proyecto. `consent`: "todos" | "proyecto" (sin los globales) | "obligatorios" | "ninguno". */
-export function execute(config, catalog, { cwd, root, version, tkBin, home, globalSkills = {}, dryRun, consent = "ninguno", runner, lsRemote, now = () => new Date().toISOString(), log = console.log }) {
+/** Escribe el proyecto. `consent`: "todos" | "proyecto" (sin los globales) | "obligatorios" | "ninguno".
+ * `runner` y `lsRemote` se inyectan en los tests: sin ellos se usan los de verdad. */
+export function execute(config, catalog, { cwd, root, version, tkBin, home = undefined, globalSkills = {}, dryRun, consent = "ninguno", runner = undefined, lsRemote = undefined, now = () => new Date().toISOString(), log = console.log }) {
   const steps = externalSteps(catalog, config.skills, config.agents);
   const stamp = stampNow();
 
@@ -128,7 +130,8 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home, glob
     }
     // Lock y pending reflejan lo que de verdad se instaló
     annotateGlobals();
-    const fresh = buildOps(config, catalog, { root, version, tkBin }).filter((o) => ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"].includes(o.path));
+    // Los tres ficheros que se reescriben tras instalar son de tipo "file": buildOps los crea con content.
+    const fresh = /** @type {Array<{ path: string, content: string }>} */ (buildOps(config, catalog, { root, version, tkBin }).filter((o) => ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"].includes(o.path)));
     for (const o of fresh) writeFileSync(join(cwd, o.path), o.content);
   }
   for (const m of manual) log(`  · paso manual: ${m.text}`);

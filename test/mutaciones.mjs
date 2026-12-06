@@ -25,7 +25,7 @@ export const MUTANTES = [
   { id: "multi-hook-ok", file: "src/maintain.mjs", desc: "con dos hooks de tk no se valida ninguno",
     old: "if (hook && found?.length === 1 && found[0].command === hook)", new: "if (hook && found?.length >= 1 && found[0].command === hook)" },
   { id: "istkhook-laxo", file: "src/maintain.mjs", desc: "cualquier comando con tk y start cuenta como hook de tk",
-    old: "const isTkHook = (c) => /(^|[\\s'\"\\/])tk(\\.mjs)?['\"]?\\s+start(\\s|$)/.test(c);",
+    old: "const isTkHook = (c) => /(^|[\\s'\"/])tk(\\.mjs)?['\"]?\\s+start(\\s|$)/.test(c);",
     new: "const isTkHook = (c) => /tk.*start/.test(c);" },
   { id: "commit-sin-validar", file: "src/detect.mjs", desc: "acepta cualquier commit del lock como revision",
     old: "if (/^[0-9a-f]{40}$/.test(String(info.commit ?? \"\"))) found[id].commit = info.commit;",

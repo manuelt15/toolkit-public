@@ -79,7 +79,7 @@ export function listSkills(catalog, { cwd, globalSkills }) {
   return out.join("\n");
 }
 
-export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, consent = false, runner, lsRemote, now = () => new Date().toISOString(), log = console.log }) {
+export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, consent = false, runner = undefined, lsRemote = undefined, now = () => new Date().toISOString(), log = console.log }) {
   const lock = readLock(cwd);
   const s = trusted(catalog, id) ? catalog.skills[id] : null;
   if (!s) throw new Error(`"${id}" no está en el catálogo. Mira \`tk skills\` o busca con la skill find-skills.`);
@@ -124,7 +124,7 @@ export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, c
 }
 
 // Quita una skill del proyecto. Las incluidas y obligatorias no se quitan (son el flujo).
-export function removeSkill(cwd, id, { catalog, version, consent = false, runner, log = console.log }) {
+export function removeSkill(cwd, id, { catalog, version, consent = false, runner = undefined, log = console.log }) {
   const lock = readLock(cwd);
   const s = trusted(catalog, id) ? catalog.skills[id] : null;
   if (!s) throw new Error(`"${id}" no está en el catálogo.`);
@@ -328,7 +328,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
     const text = settings && existsSync(settings) ? readFileSync(settings, "utf8") : "";
     const hook = tkBin ? hookCommand(tkBin) : null;
     // Los hooks de tk que ya haya, se vean como se vean (PATH, otra máquina, otra instalación)
-    const isTkHook = (c) => /(^|[\s'"\/])tk(\.mjs)?['"]?\s+start(\s|$)/.test(c);
+    const isTkHook = (c) => /(^|[\s'"/])tk(\.mjs)?['"]?\s+start(\s|$)/.test(c);
     const tkHooks = (t) => {
       try {
         return (JSON.parse(t).hooks?.SessionStart ?? []).flatMap((e) =>

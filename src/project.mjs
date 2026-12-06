@@ -125,7 +125,7 @@ function designOps(config, root) {
 }
 
 /** Lista de operaciones. No toca el disco salvo para leer plantillas del paquete. */
-export function buildOps(config, catalog, { root, version, tkBin }) {
+export function buildOps(config, catalog, { root, version, tkBin = undefined }) {
   if (!tkBin) throw new Error("buildOps necesita tkBin: el hook de Claude se escribe con la ruta absoluta de tk");
   const ops = [];
   ops.push({ type: "file", path: "AGENTS.md", content: agentsMd(config, catalog, version) });

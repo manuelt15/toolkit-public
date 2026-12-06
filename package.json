@@ -34,11 +34,18 @@
   "scripts": {
     "build": "node scripts/build-catalog.mjs",
     "test": "node --test test/*.test.mjs",
+    "lint": "eslint .",
+    "typecheck": "tsc",
     "mutaciones": "node test/mutaciones.mjs",
     "audit": "scripts/audit.sh",
     "prepublishOnly": "npm test && scripts/audit.sh --pack"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.1",
+    "@types/node": "24.19.4",
+    "eslint": "9.39.1",
+    "globals": "16.5.0",
+    "typescript": "5.9.3",
     "yaml": "2.9.1"
   },
   "dependencies": {

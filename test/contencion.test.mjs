@@ -24,7 +24,7 @@ test("applyOps no escribe fuera cuando memory/ es un enlace a otra carpeta", () 
   symlinkSync(fuera, join(cwd, "memory"));
   assert.throws(
     () => applyOps(cwd, [{ type: "file", path: "memory/MEMORY.md", content: "memoria\n" }], { stamp }),
-    (e) => e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
+    (e) => e instanceof Error && e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
   );
   assert.deepEqual(readdirSync(fuera), []);
 });
@@ -36,7 +36,7 @@ test("applyOps no toca un .gitignore enlazado a un fichero de fuera", () => {
   symlinkSync(externo, join(cwd, ".gitignore"));
   assert.throws(
     () => applyOps(cwd, [{ type: "lines", path: ".gitignore", lines: ["node_modules/"] }], { stamp }),
-    (e) => e.message.includes(realpathSync(externo)),
+    (e) => e instanceof Error && e.message.includes(realpathSync(externo)),
   );
   assert.equal(readFileSync(externo, "utf8"), "export PATH=x\n");
 });
@@ -61,7 +61,7 @@ test("tk skills add no copia fuera cuando .agents/skills es un enlace a otra car
   const catalog = { modules: {}, skills: { cierre: { id: "cierre", origen: "propia", nivel: "incluida", para_que: "cierre" } } };
   assert.throws(
     () => addSkill(cwd, "cierre", { catalog, root, version: "0.1.1", log: () => {} }),
-    (e) => e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
+    (e) => e instanceof Error && e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
   );
   assert.deepEqual(readdirSync(fuera), []);
 });

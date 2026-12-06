@@ -19,10 +19,11 @@ export function resolveModules(catalog, ids) {
 }
 
 /**
- * @param catalog   catalog.json
- * @param modules   ids de módulos elegidos (ya resueltos)
- * @param options   { datos: "neon", ... } opción elegida en módulos con varias
- * @param globalSkills  resultado de detectGlobalSkills
+ * @param {Record<string, any>} catalog  catalog.json
+ * @param {{ modules: string[], options?: Record<string, string>, globalSkills?: object }} arg
+ *   modules: ids de módulos elegidos (ya resueltos)
+ *   options: { datos: "neon", ... } opción elegida en módulos con varias
+ *   globalSkills: resultado de detectGlobalSkills
  */
 export function planSkills(catalog, { modules, options = {}, globalSkills = {} }) {
   const pendingOptions = [];
