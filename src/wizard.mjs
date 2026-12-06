@@ -5,11 +5,19 @@ import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { resolveModules } from "./plan.mjs";
 import { skillChoices, resolveSkills, today } from "./new.mjs";
+import { chooseMany } from "./selector.mjs";
 
 const cut = (s, n = 70) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 function ask(v) {
   if (p.isCancel(v)) { p.cancel("Cancelado. No se ha escrito nada."); process.exit(0); }
+  return v;
+}
+
+// selectores propios: si se cancela, mismo cierre que clack
+async function askMany(opts) {
+  const v = await chooseMany(opts);
+  if (v === null) { p.cancel("Cancelado. No se ha escrito nada."); process.exit(0); }
   return v;
 }
 
@@ -34,16 +42,15 @@ export async function runWizard(catalog, detected, identity) {
   const arch = catalog.architectures[architecture];
 
   const order = [...arch.recommended, ...arch.optional, ...Object.keys(catalog.modules).filter((m) => !arch.recommended.includes(m) && !arch.optional.includes(m))];
-  const picked = ask(await p.multiselect({
+  const picked = await askMany({
     message: "Módulos (espacio marca, enter acepta). Marcados: los recomendados",
     options: order.map((id) => {
       const m = catalog.modules[id];
-      const tag = arch.recommended.includes(id) ? "" : arch.optional.includes(id) ? "opcional · " : "otro · ";
-      return { value: id, label: m.title, hint: cut(`${tag}da: ${m.gives} | cuesta: ${m.costs}`, 110) };
+      const tag = arch.recommended.includes(id) ? "recomendado · " : arch.optional.includes(id) ? "opcional · " : "otro · ";
+      return { value: id, label: m.title, detail: `${tag}da: ${m.gives} | cuesta: ${m.costs}` };
     }),
     initialValues: arch.recommended,
-    required: false,
-  }));
+  });
   const modules = resolveModules(catalog, picked);
   const added = modules.filter((m) => !picked.includes(m));
   if (added.length) p.log.info(`Añadido por dependencia: ${added.join(", ")}`);
@@ -62,16 +69,15 @@ export async function runWizard(catalog, detected, identity) {
   p.note(choices.fixed.map((s) => `${s.id}: ${cut(s.para_que, 80)}${s.porModulos.length ? `  (por ${s.porModulos.join(", ")})` : ""}`).join("\n"), "Incluidas y obligatorias (no se quitan)");
 
   const elegibles = [...choices.recomendadas, ...choices.opcionales];
-  const chosen = elegibles.length ? ask(await p.multiselect({
+  const chosen = elegibles.length ? await askMany({
     message: "Skills para el proyecto. Marcadas: las recomendadas",
     options: elegibles.map((s) => ({
       value: s.id,
       label: s.id,
-      hint: cut(`${s.aviso ? "AVISO · " : ""}${s.nivel === "opcional" ? "opcional · " : ""}${s.para_que}${s.global ? " · ya global" : ""}${s.verificado === false ? " · sin verificar" : ""}`, 110),
+      detail: `${s.aviso ? "AVISO · " : ""}${s.nivel === "opcional" ? "opcional · " : ""}${s.para_que}${s.global ? " · ya global" : ""}${s.verificado === false ? " · sin verificar" : ""}`,
     })),
     initialValues: choices.recomendadas.map((s) => s.id),
-    required: false,
-  })) : [];
+  }) : [];
 
   for (const s of elegibles.filter((x) => chosen.includes(x.id) && x.aviso)) p.log.warn(`${s.id}: ${s.aviso}`);
 
