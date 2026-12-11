@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { applyOps, isInside, resolveInside } from "../src/project.mjs";
 import { addSkill } from "../src/maintain.mjs";
+import { close, commitClose } from "../src/session.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
 const stamp = "20261125-1000";
@@ -64,4 +66,31 @@ test("tk skills add no copia fuera cuando .agents/skills es un enlace a otra car
     (e) => e instanceof Error && e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
   );
   assert.deepEqual(readdirSync(fuera), []);
+});
+
+test("tk close no escribe fuera cuando memory/ es un enlace a otra carpeta", () => {
+  const cwd = tmp(), fuera = tmp();
+  writeFileSync(join(cwd, "toolkit.lock.json"), JSON.stringify({ version: "0.1.1", arquitectura: "web", modulos: [], opciones: {}, skills: [], agentes: [] }));
+  symlinkSync(fuera, join(cwd, "memory"));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.t", ...args], { cwd, stdio: "ignore" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "inicio");
+  assert.throws(
+    () => close(cwd, { today: "2026-12-11", log: () => {} }),
+    (e) => e instanceof Error && e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
+  );
+  assert.deepEqual(readdirSync(fuera), []);
+});
+
+test("tk close --commit no archiva pending fuera cuando memory/ es un enlace", () => {
+  const cwd = tmp(), fuera = tmp();
+  const pending = "# Pendientes\n\n## ⏳ Abierto\n- a\n\n## ✅ Hecho X\ndetalle\n";
+  writeFileSync(join(fuera, "pending.md"), pending);
+  symlinkSync(fuera, join(cwd, "memory"));
+  assert.throws(
+    () => commitClose(cwd, { today: "2026-12-11", log: () => {} }),
+    (e) => e instanceof Error && e.message.includes(realpathSync(fuera)) && /sale del proyecto/.test(e.message),
+  );
+  assert.deepEqual(readdirSync(fuera), ["pending.md"]);
+  assert.equal(readFileSync(join(fuera, "pending.md"), "utf8"), pending);
 });

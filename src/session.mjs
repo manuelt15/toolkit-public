@@ -3,7 +3,8 @@
 // close deja huecos marcados y `close --commit` se niega a commitear mientras quede alguno.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, appendFileSync, statSync } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, dirname, relative } from "node:path";
+import { resolveInside } from "./project.mjs";
 
 export const HUECO = "<!-- tk:rellenar -->";
 
@@ -84,7 +85,7 @@ export function startBrief(cwd) {
 
 const ARCHIVE_HEAD = "# Pendientes archivados\n\n> Lo vivo está en [pending.md](pending.md). Aquí, lo cerrado, en el orden en que se archivó.\n";
 
-export function prunePending(memDir, today) {
+export function prunePending(memDir, today, { cwd = dirname(memDir) } = {}) {
   const pending = join(memDir, "pending.md");
   if (!existsSync(pending)) return [];
   const text = readFileSync(pending, "utf8");
@@ -93,13 +94,15 @@ export function prunePending(memDir, today) {
   const moved = sections.filter((s) => isClosed(s.split("\n", 1)[0]));
   if (!moved.length) return [];
   const keep = sections.filter((s) => !moved.includes(s));
-  const archive = join(memDir, "pending-archive.md");
+  // Resolver los dos destinos antes de escribir: si alguno sale del proyecto, no se escribe nada
+  const archive = resolveInside(cwd, relative(cwd, join(memDir, "pending-archive.md")));
+  const pendingDest = resolveInside(cwd, relative(cwd, pending));
   let body = moved.join("");
   if (!body.endsWith("\n")) body += "\n";
   const stamp = `\n<!-- archivado ${today} desde pending.md -->\n\n`;
   if (existsSync(archive)) appendFileSync(archive, stamp + body);
   else writeFileSync(archive, ARCHIVE_HEAD + stamp + body);
-  writeFileSync(pending, (intro + keep.join("")).replace(/\n+$/, "") + "\n");
+  writeFileSync(pendingDest, (intro + keep.join("")).replace(/\n+$/, "") + "\n");
   return moved.map((s) => s.split("\n", 1)[0]);
 }
 
@@ -189,9 +192,9 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
       ...(ch.stat ? ["", "```", ch.stat, "```"] : []),
       "",
     ].join("\n");
-    mkdirSync(join(memDir, "handovers-archive"), { recursive: true });
-    writeFileSync(join(memDir, "handovers-archive", file), body);
-    const idx = join(memDir, "MEMORY.md");
+    mkdirSync(resolveInside(cwd, "memory/handovers-archive"), { recursive: true });
+    writeFileSync(resolveInside(cwd, `memory/handovers-archive/${file}`), body);
+    const idx = resolveInside(cwd, "memory/MEMORY.md");
     const line = `- [Handover ${today}: ${s}](handovers-archive/${file}) - ${HUECO}`;
     const text = read(idx);
     writeFileSync(idx, text.replace(/\n*$/, "\n") + line + "\n");
@@ -201,7 +204,7 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
     log(`= memory/handovers-archive/${file} (ya existía con huecos sin rellenar)`);
   }
 
-  const moved = prunePending(memDir, today);
+  const moved = prunePending(memDir, today, { cwd });
   log(moved.length ? `~ pending.md: ${moved.length} sección(es) cerrada(s) a pending-archive.md` : "= pending.md: nada cerrado que archivar");
 
   log("\nChecklist:");
@@ -221,7 +224,7 @@ export function commitClose(cwd, { today, log = console.log }) {
   for (const f of handovers(cwd)) if (read(join(memDir, "handovers-archive", f)).includes(HUECO)) pend.push(`memory/handovers-archive/${f}`);
   if (read(join(memDir, "MEMORY.md")).includes(HUECO)) pend.push("memory/MEMORY.md");
   if (pend.length) throw new Error(`Quedan huecos sin rellenar (${HUECO}) en: ${pend.join(", ")}`);
-  const moved = prunePending(memDir, today);
+  const moved = prunePending(memDir, today, { cwd });
   if (moved.length) log(`~ pending.md: ${moved.length} sección(es) archivada(s)`);
   if (git(cwd, ["rev-parse", "--git-dir"]) === null) { log("No es un repo git: memoria escrita, sin commit."); return { committed: false }; }
   git(cwd, ["add", "memory/"]);
