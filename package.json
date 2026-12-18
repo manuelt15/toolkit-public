@@ -16,7 +16,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.20.0"
   },
   "os": [
     "darwin",
@@ -29,7 +29,8 @@
     "modulos/",
     "arquitecturas/",
     "plantillas/",
-    "assets/"
+    "assets/",
+    "npm-shrinkwrap.json"
   ],
   "scripts": {
     "build": "node scripts/build-catalog.mjs",
@@ -49,6 +50,7 @@
     "yaml": "2.9.1"
   },
   "dependencies": {
-    "@clack/prompts": "1.8.1"
+    "@clack/prompts": "1.8.1",
+    "skills": "1.11.0"
   }
 }
