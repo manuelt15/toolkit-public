@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CLI del toolkit (comando `tk`).
-import { readFileSync } from "node:fs";
+import { readFileSync, lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { detect, detectGlobalSkills } from "../src/detect.mjs";
 import { detectIdentities, pickIdentity } from "../src/identity.mjs";
 import { configFromFlags, execute, folderIsSafe } from "../src/new.mjs";
 import { externalSteps } from "../src/external.mjs";
+import { isInside } from "../src/project.mjs";
 import { startBrief, close, commitClose } from "../src/session.mjs";
 import { today } from "../src/new.mjs";
 import { listSkills, addSkill, removeSkill, doctor } from "../src/maintain.mjs";
@@ -50,11 +51,20 @@ Sin teclado (CI, VM, la skill nuevo-proyecto): --preset y --yes o --dry-run.
   -h, --help
   -v, --version`;
 
-function designFromFlag(v) {
+function designFromFlag(v, cwd) {
   if (!v) return null;
   if (v === "reference") return { kind: "reference", value: null };
   if (/^https:\/\/(www\.)?figma\.com\//.test(v)) return { kind: "figma", value: v };
-  const abs = resolve(v);
+  const abs = resolve(cwd, v);
+  // Se valida antes de escribir nada: tiene que existir, ser un fichero regular (ni carpeta ni enlace)
+  // y estar dentro del proyecto. Sin terminal no hay a quién confirmar una ruta ajena, y no existe un
+  // flag de consentimiento para ello: se rechaza.
+  let st;
+  try { st = lstatSync(abs); } catch (e) { throw new Error(`--design: no se puede leer ${abs} (${e.code ?? e.message}). No se escribe nada.`); }
+  if (st.isSymbolicLink()) throw new Error(`--design: ${abs} es un enlace simbólico. Pasa el fichero real. No se escribe nada.`);
+  if (!st.isFile()) throw new Error(`--design: ${abs} no es un fichero. No se escribe nada.`);
+  const real = realpathSync(abs);
+  if (!isInside(realpathSync(cwd), real)) throw new Error(`--design: ${real} está fuera del proyecto. Copia el fichero dentro de la carpeta del proyecto. No se escribe nada.`);
   return { kind: abs.endsWith(".md") ? "file" : "tokens", value: abs };
 }
 
@@ -173,7 +183,7 @@ async function main(argv) {
     skills: values.skills.split(",").filter(Boolean),
     alsoInProject: values["also-in-project"].split(",").filter(Boolean),
     description: values.description,
-    design: designFromFlag(values.design),
+    design: designFromFlag(values.design, cwd),
   }, detected, identity);
   config.profile = profile;
   console.log(`${dryRun ? "Plan (dry-run: no se escribe nada)" : "Aplicando"} en ${detected.folder.empty ? "carpeta vacía" : "carpeta con contenido"}:`);
