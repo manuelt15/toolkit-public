@@ -5,9 +5,9 @@ decisiones, instalación y puntos de cumplimiento. La skill `nuevo-proyecto` lee
 
 | Módulo | Qué trae | Cuándo |
 |---|---|---|
-| [diseno](diseno/MODULO.md) | Tu sistema de diseño primero, shadcn/ui sobre Radix, Taste, Emil, `@shadcn/lint`, DESIGN.md | Cualquier proyecto con UI |
+| [diseno](diseno/MODULO.md) | Tu sistema de diseño primero, shadcn/ui sobre Radix, Emil, `@shadcn/lint`, DESIGN.md | Cualquier proyecto con UI |
 | [mapas](mapas/MODULO.md) | mapcn | Si hay mapas |
-| [next-react](next-react/MODULO.md) | `next-best-practices`, `vercel-react-best-practices` | Proyectos Next |
+| [next-react](next-react/MODULO.md) | `vercel-react-best-practices`, recordatorio de las pautas de Next 16.3+ | Proyectos Next |
 | [datos](datos/MODULO.md) | MongoDB, Neon o Turso; Drizzle para SQL | Si hay persistencia |
 | [auth](auth/MODULO.md) | Better Auth + skills | Si hay usuarios |
 | [email](email/MODULO.md) | React Email + Resend | Si se envían correos |

@@ -298,8 +298,9 @@ test("sin runner inyectado, bajo node --test, runApproved con pins y consentimie
   assert.deepEqual(readdirSync(e.cwd), []);
 });
 
-test("con los datos del catálogo real (sin pins) tampoco se lanza nada aunque se pida todo", () => {
+test("con una copia del catálogo real sin pins tampoco se lanza nada aunque se pida todo", () => {
   const real = JSON.parse(readFileSync(new URL("../catalogo/catalog.json", import.meta.url), "utf8"));
+  for (const s of Object.values(real.skills)) if (s.modo === "automatica") { delete s.revision; delete s.integridad; }
   const steps = externalSteps(real, Object.keys(real.skills).map((id) => ({ id })), AGENTES);
   const e = entorno();
   const calls = [];

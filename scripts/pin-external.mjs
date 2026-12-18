@@ -23,7 +23,9 @@ import { isFullSha, isValidFingerprint, isSafeSkillPath, isCanonicalId, validate
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
-const REFORZADA_IDS = { "design-taste-frontend": "marcada de riesgo crítico en el catálogo (aviso de skills.sh): revisión reforzada del CISO" };
+// Ids que entran siempre en revisión reforzada, con su motivo. Hoy ninguno: la única (una skill de diseño
+// marcada de riesgo crítico por skills.sh) salió del catálogo.
+const REFORZADA_IDS = /** @type {Record<string, string>} */ ({});
 const APRUEBA_NORMAL = ["padre", "ciso", "manuel"];
 const APRUEBA_REFORZADA = ["ciso", "manuel"];
 const EXT_CODIGO = /\.(sh|bash|zsh|fish|py|rb|pl|js|mjs|cjs|ts|tsx|ps1|bat|cmd|exe|dll|so|dylib|wasm|jar)$/i;

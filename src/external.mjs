@@ -60,13 +60,13 @@ export function externalSteps(catalog, skills, agentsIn) {
     }
     let targets = agents;
     if (s.plugin_claude && agents.includes("claude-code")) {
-      steps.push({ id: s.id, kind: "manual", scope: s.scope, nivel: s.nivel, obligatoria, text: `En Claude Code: /plugin install ${s.plugin_claude} (si pide marketplace, ver docs/toolkit/modulos)` });
+      steps.push({ id: s.id, kind: "manual", scope: s.scope, nivel: s.nivel, obligatoria, aviso: s.aviso ?? null, text: `En Claude Code: /plugin install ${s.plugin_claude} (si pide marketplace, ver docs/toolkit/modulos)` });
       targets = agents.filter((a) => a !== "claude-code");
     }
     if (!targets.length) continue;
     if (!s.instalar && s.modo !== "automatica") continue; // solo existe como plugin de Claude (security-guidance)
     if (s.modo !== "automatica") {
-      steps.push({ id: s.id, kind: "manual", scope: s.scope, nivel: s.nivel, obligatoria, motivo: s.motivo_manual ?? null, text: manualText(s, targets) });
+      steps.push({ id: s.id, kind: "manual", scope: s.scope, nivel: s.nivel, obligatoria, aviso: s.aviso ?? null, motivo: s.motivo_manual ?? null, text: manualText(s, targets) });
       continue;
     }
     const check = validateExternalEntry(s, { strict: true });

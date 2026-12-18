@@ -16,10 +16,17 @@ import { SHA, SHA2, tmp, escribirArbol, skillFiles, fakeRunner } from "./externa
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = createRequire(import.meta.url).resolve("skills/bin/cli.mjs");
 
+// Copia del repo sin los pins aprobados: el catálogo real ya trae sus 24 fijadas y estos tests parten
+// del estado «ninguna fijada» (propuestas, aplicar de una en una, cobertura). Sin revisión ni integridad
+// y con la fecha de verificación de antes de fijarlas, se regenera catalog.json.
 function copiar() {
   const dir = mkdtempSync(join(tmpdir(), "toolkit-ext-pin-"));
   for (const d of ["modulos", "arquitecturas", "catalogo", "assets", "scripts", "src"]) cpSync(join(ROOT, d), join(dir, d), { recursive: true });
   symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
+  const y = join(dir, "catalogo/skills.yaml");
+  writeFileSync(y, readFileSync(y, "utf8").replace(/^ {2}(revision|integridad): .*\n/gm, "").replace(/^ {2}verificado: 2026-12-18$/gm, "  verificado: 2026-11-07"));
+  const b = spawnSync(process.execPath, [join(dir, "scripts/build-catalog.mjs")], { encoding: "utf8" });
+  assert.equal(b.status, 0, b.stderr);
   return dir;
 }
 const leerCatalogo = (root) => JSON.parse(readFileSync(join(root, "catalogo/catalog.json"), "utf8"));
@@ -82,33 +89,33 @@ test("clasificación reforzada: descargas, ejecución de código remoto, secreto
   }
 });
 
-test("clasificación: design-taste-frontend entra siempre en revisión reforzada, aunque su contenido parezca inocente", () => {
-  const c = clasifica([["SKILL.md", "# Gusto\n"]], "design-taste-frontend");
-  assert.equal(c.nivel, "reforzada");
-  assert.match(c.motivos.join("\n"), /riesgo crítico|reforzada/);
+test("clasificación: ningún id tiene revisión reforzada por nombre; un Markdown inocente es normal", () => {
+  const c = clasifica([["SKILL.md", "# Gusto\n"]], "humanizer");
+  assert.deepEqual(c, { nivel: "normal", motivos: [] });
 });
 
 // ── --id --propose ───────────────────────────────────────────────────────────
 
 test("--id --propose: usa el mismo módulo de preparación que tk y emite revisión, ruta, huella, inventario y clasificación", () => {
   const root = copiar();
+  const antesYaml = yaml(root);
   const runner = instalador(root);
   const base = tmp("toolkit-ext-base-");
-  const r = ejecutar(root, ["--id", "systematic-debugging", "--revision", SHA, "--propose"], { runner, tmpBase: base });
+  const r = ejecutar(root, ["--id", "verification-before-completion", "--revision", SHA, "--propose"], { runner, tmpBase: base });
   assert.equal(r.code, 0, r.err);
   assert.equal(runner.calls.length, 1);
-  assert.deepEqual(runner.calls[0].argv, buildAddArgv({ cli: CLI, repo: "obra/superpowers", revision: SHA, id: "systematic-debugging" }));
+  assert.deepEqual(runner.calls[0].argv, buildAddArgv({ cli: CLI, repo: "obra/superpowers", revision: SHA, id: "verification-before-completion" }));
   assert.ok(!("GITHUB_TOKEN" in runner.calls[0].env) && runner.calls[0].env.HOME !== process.env.HOME, "mismo entorno aislado que tk");
   const p = JSON.parse(r.out);
-  const esperada = hashExternalDirV1(escribirArbol(tmp(), skillFiles("systematic-debugging")));
-  assert.deepEqual([p.version, p.id, p.repo, p.revision, p.ruta, p.integridad], [1, "systematic-debugging", "obra/superpowers", SHA, "skills/systematic-debugging/SKILL.md", esperada]);
+  const esperada = hashExternalDirV1(escribirArbol(tmp(), skillFiles("verification-before-completion")));
+  assert.deepEqual([p.version, p.id, p.repo, p.revision, p.ruta, p.integridad], [1, "verification-before-completion", "obra/superpowers", SHA, "skills/verification-before-completion/SKILL.md", esperada]);
   assert.equal(p.instalador, "skills@1.11.0");
   assert.ok(p.inventario.some((f) => f.path === "scripts/ayuda.sh" && f.exec === true));
   assert.equal(p.clasificacion.nivel, "reforzada", "el fixture lleva un script ejecutable");
   assert.equal(p.aprobacion, null, "el script nunca aprueba: lo hace una persona");
   assert.deepEqual(p.previa, { revision: null, integridad: null, cambia: true });
   assert.equal(p.generado, "2026-12-18T12:00:00.000Z");
-  assert.equal(yaml(root), readFileSync(join(ROOT, "catalogo/skills.yaml"), "utf8"), "proponer no modifica el catálogo");
+  assert.equal(yaml(root), antesYaml, "proponer no modifica el catálogo");
   assert.deepEqual(readdirSync(base), [], "la carpeta temporal se borra siempre");
 });
 
@@ -157,6 +164,7 @@ test("--propose de una manual o de un id inexistente es un uso inválido (2)", (
 
 test("--all --propose --out: una propuesta por automática, un solo HEAD por repo y el catálogo intacto", () => {
   const root = copiar();
+  const yamlSinPins = yaml(root);
   const out = tmp("toolkit-ext-out-");
   const pedidos = [];
   const heads = { "obra/superpowers": SHA, "emilkowalski/skills": SHA2 };
@@ -164,16 +172,15 @@ test("--all --propose --out: una propuesta por automática, un solo HEAD por rep
   const r = ejecutar(root, ["--all", "--propose", "--out", out], { runner, resolveHead: (repo) => { pedidos.push(repo); return heads[repo] ?? SHA; } });
   assert.equal(r.code, 0, r.err);
   const ficheros = readdirSync(out).sort();
-  assert.equal(ficheros.length, 32);
-  assert.ok(ficheros.includes("humanizer.json") && ficheros.includes("design-taste-frontend.json"));
+  assert.equal(ficheros.length, 24);
+  assert.ok(ficheros.includes("humanizer.json") && ficheros.includes("find-skills.json"));
   assert.ok(!ficheros.includes("stripe.json") && !ficheros.includes("graphify.json"), "las manuales no se proponen");
+  assert.ok(!ficheros.includes("shadcn.json") && !ficheros.includes("neon-postgres.json"), "las que pasaron a manuales tampoco");
   assert.equal(new Set(pedidos).size, pedidos.length, "cada repo se resuelve una sola vez");
-  assert.equal(runner.calls.length, 32);
-  const taste = JSON.parse(readFileSync(join(out, "design-taste-frontend.json"), "utf8"));
-  assert.equal(taste.clasificacion.nivel, "reforzada");
+  assert.equal(runner.calls.length, 24);
   assert.equal(JSON.parse(readFileSync(join(out, "emil-design-eng.json"), "utf8")).revision, SHA2);
-  assert.equal(yaml(root), readFileSync(join(ROOT, "catalogo/skills.yaml"), "utf8"));
-  assert.match(r.out, /32 propuestas/);
+  assert.equal(yaml(root), yamlSinPins);
+  assert.match(r.out, /24 propuestas/);
 });
 
 test("--all --propose sin --out, o --all con --id, es un uso inválido (2) y no ejecuta nada", () => {
@@ -191,7 +198,7 @@ test("--all --propose: un fallo de una skill no impide las demás y el código e
   const out = tmp("toolkit-ext-out-");
   const r = ejecutar(root, ["--all", "--propose", "--out", out], { runner: instalador(root, { mapcn: { status: 1 } }), resolveHead: () => SHA });
   assert.equal(r.code, 1);
-  assert.equal(readdirSync(out).length, 31);
+  assert.equal(readdirSync(out).length, 23);
   assert.match(r.err, /mapcn/);
 });
 
@@ -253,7 +260,7 @@ test("--apply escribe solo esa entrada (revisión, huella, fecha), regenera el c
   assert.equal(cat.skills["grill-me"].revision, undefined);
   const check = ejecutar(root, ["--check"]);
   assert.equal(check.code, 0, check.err);
-  assert.match(check.out, /32 automáticas: 1 fijadas, 31 pendientes/);
+  assert.match(check.out, /24 automáticas: 1 fijadas, 23 pendientes/);
   const repetir = ejecutar(root, ["--apply", guardar(aprobada(p))]);
   assert.equal(repetir.code, 0, "idempotente");
   assert.equal(yaml(root), despues);
@@ -310,8 +317,8 @@ test("--check: sin red, exit 0 con pendientes y cobertura real; --estricto exit 
   const root = copiar();
   const c = ejecutar(root, ["--check"]);
   assert.equal(c.code, 0, c.err);
-  assert.match(c.out, /32 automáticas: 0 fijadas, 32 pendientes/);
-  assert.match(c.out, /6 manuales/);
+  assert.match(c.out, /24 automáticas: 0 fijadas, 24 pendientes/);
+  assert.match(c.out, /12 manuales/);
   assert.equal(ejecutar(root, ["--check", "--estricto"]).code, 1);
   const mitad = copiar();
   writeFileSync(join(mitad, "catalogo/skills.yaml"), yaml(mitad).replace("  ruta: skills/eve/SKILL.md\n", `  ruta: skills/eve/SKILL.md\n  revision: ${SHA}\n`));

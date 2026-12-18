@@ -97,7 +97,6 @@
       "skills": [
         "diseno-propio",
         "shadcn",
-        "design-taste-frontend",
         "emil-design-eng",
         "apple-design",
         "animation-vocabulary",
@@ -189,7 +188,6 @@
       "costs": "Nada",
       "requires": [],
       "skills": [
-        "next-best-practices",
         "vercel-react-best-practices"
       ]
     },
@@ -386,13 +384,15 @@
       "repo": "mattpocock/skills",
       "modo": "automatica",
       "ruta": "skills/productivity/grill-me/SKILL.md",
+      "revision": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "integridad": "sha256-v1-46932a6350de07c78687c044ab2781ad436dd03af13f99c18b3346e2016ab9a9",
       "scope": "global",
       "cuando": {
         "siempre": true
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "find-skills": {
       "conflicts_with": [],
@@ -404,13 +404,16 @@
       "repo": "vercel-labs/skills",
       "modo": "automatica",
       "ruta": "skills/find-skills/SKILL.md",
+      "revision": "97dc068369c333513f644050f39315cb745d73d4",
+      "integridad": "sha256-v1-ba1b24c398489e86b1100d4b1e192bb615ac3ff401845e864575253a8607b1b8",
+      "aviso": "Le dice al agente que instale otras skills globales sin confirmar y sin fijar versión.",
       "scope": "global",
       "cuando": {
         "siempre": true
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "humanizer": {
       "conflicts_with": [],
@@ -422,13 +425,16 @@
       "repo": "blader/humanizer",
       "modo": "automatica",
       "ruta": "SKILL.md",
+      "revision": "a7d8ee075f06e624024beac0d4485b179a5e16ab",
+      "integridad": "sha256-v1-b863b914aae131c7ba0ed240b056e00668a89d928a2e492124ade943d50ae217",
+      "aviso": "Puede añadir datos que no estaban en el borrador.",
       "scope": "global",
       "cuando": {
         "siempre": true
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "systematic-debugging": {
       "conflicts_with": [],
@@ -438,13 +444,14 @@
       "para_que": "Depura buscando la causa raíz con evidencia antes de proponer arreglos",
       "origen": "externa",
       "repo": "obra/superpowers",
-      "modo": "automatica",
-      "ruta": "skills/systematic-debugging/SKILL.md",
+      "modo": "manual",
+      "motivo_manual": "El CISO no la aprueba para instalación automática (riesgo ALTA): tk la recomienda pero no la instala",
       "scope": "proyecto",
       "cuando": {
         "siempre": true
       },
       "nivel": "recomendada",
+      "aviso": "Manda registrar entradas y salidas sin ocultar secretos; su script find-polluter.sh puede dar un falso verde.",
       "licencia": "MIT",
       "verificado": "2026-11-07"
     },
@@ -458,13 +465,15 @@
       "repo": "obra/superpowers",
       "modo": "automatica",
       "ruta": "skills/verification-before-completion/SKILL.md",
+      "revision": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "integridad": "sha256-v1-9a9697234def78f8138ba982cd33335bca62922dc9adfc4e5e457ed8bdb85be9",
       "scope": "proyecto",
       "cuando": {
         "siempre": true
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "finishing-a-development-branch": {
       "conflicts_with": [],
@@ -476,13 +485,15 @@
       "repo": "obra/superpowers",
       "modo": "automatica",
       "ruta": "skills/finishing-a-development-branch/SKILL.md",
+      "revision": "522986dabe61efd8bee711a6ffe30df679cf6195",
+      "integridad": "sha256-v1-1086be4096b62e6e9d4d5faf5522530df07d3a5e2cbffb938c42cf075550ff01",
       "scope": "proyecto",
       "cuando": {
         "siempre": true
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "shadcn": {
       "conflicts_with": [],
@@ -492,8 +503,8 @@
       "para_que": "Añadir, componer y arreglar componentes shadcn (sobre Radix y tu DESIGN.md)",
       "origen": "externa",
       "repo": "shadcn-ui/ui",
-      "modo": "automatica",
-      "ruta": "skills/shadcn/SKILL.md",
+      "modo": "manual",
+      "motivo_manual": "El CISO no la aprueba para instalación automática (riesgo ALTA): tk la recomienda pero no la instala",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -501,6 +512,7 @@
         ]
       },
       "nivel": "recomendada",
+      "aviso": "Ejecuta `npx shadcn@latest` al cargarse (SKILL.md:17) con permiso preconcedido, y esa CLI no queda fijada a una versión.",
       "licencia": "MIT",
       "verificado": "2026-11-07"
     },
@@ -520,27 +532,6 @@
       "nivel": "obligatoria",
       "licencia": "MIT"
     },
-    "design-taste-frontend": {
-      "conflicts_with": [],
-      "plugin_claude": null,
-      "instalar": "npx skills add Leonxlnx/taste-skill --skill design-taste-frontend {agentes}",
-      "id": "design-taste-frontend",
-      "para_que": "Criterio anti-genérico para quien no tiene sistema de diseño (elige paletas por su cuenta)",
-      "origen": "externa",
-      "repo": "Leonxlnx/taste-skill",
-      "modo": "automatica",
-      "ruta": "skills/taste-skill/SKILL.md",
-      "scope": "proyecto",
-      "cuando": {
-        "modulos": [
-          "diseno"
-        ]
-      },
-      "nivel": "opcional",
-      "aviso": "skills.sh la evalúa como riesgo crítico (Gen) y medio (Snyk) a 2026-11-07: ~1.600 ficheros, lanza Chrome sin ventana y descarga de CDNs. Choca con un DESIGN.md propio.",
-      "licencia": "MIT",
-      "verificado": "2026-11-07"
-    },
     "emil-design-eng": {
       "conflicts_with": [],
       "plugin_claude": null,
@@ -551,6 +542,8 @@
       "repo": "emilkowalski/skills",
       "modo": "automatica",
       "ruta": "skills/emil-design-eng/SKILL.md",
+      "revision": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "integridad": "sha256-v1-37d2d8abe40e699da03c68f816e6e6b48ad6a4059dd95e0dda923fa2584cb49f",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -559,7 +552,7 @@
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "apple-design": {
       "conflicts_with": [],
@@ -571,6 +564,8 @@
       "repo": "emilkowalski/skills",
       "modo": "automatica",
       "ruta": "skills/apple-design/SKILL.md",
+      "revision": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "integridad": "sha256-v1-93e03ac9c31584db7742431a9435ea0ec6522de7766ba2ef8f0283274486b075",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -579,7 +574,7 @@
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "animation-vocabulary": {
       "conflicts_with": [],
@@ -591,6 +586,8 @@
       "repo": "emilkowalski/skills",
       "modo": "automatica",
       "ruta": "skills/animation-vocabulary/SKILL.md",
+      "revision": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "integridad": "sha256-v1-e0f2782c0b44b85ade1e82423475fe1327b5a201831050d6ac46b9c73d99cc77",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -599,7 +596,7 @@
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "improve-animations": {
       "conflicts_with": [],
@@ -611,6 +608,8 @@
       "repo": "emilkowalski/skills",
       "modo": "automatica",
       "ruta": "skills/improve-animations/SKILL.md",
+      "revision": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "integridad": "sha256-v1-bc1103b6816044d87b552eb1a3c75c80975c7548007c52e99f46f8d2adff4446",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -619,7 +618,7 @@
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "find-animation-opportunities": {
       "conflicts_with": [],
@@ -631,6 +630,8 @@
       "repo": "emilkowalski/skills",
       "modo": "automatica",
       "ruta": "skills/find-animation-opportunities/SKILL.md",
+      "revision": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "integridad": "sha256-v1-c4f75126aa86231ff70bec3bd2709da0fde7a729c37c83ae1c3d25dd20200198",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -639,7 +640,7 @@
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "review-animations": {
       "conflicts_with": [],
@@ -651,6 +652,9 @@
       "repo": "emilkowalski/skills",
       "modo": "automatica",
       "ruta": "skills/review-animations/SKILL.md",
+      "revision": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "integridad": "sha256-v1-e3d8fe5509f37475c5d1aaebda9ca604044d792bc999405c5d980670a97096fc",
+      "aviso": "Usa el preview local autorizado; no expongas el servidor por IP.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -659,7 +663,7 @@
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "pick-ui-library": {
       "conflicts_with": [],
@@ -671,6 +675,8 @@
       "repo": "emilkowalski/skills",
       "modo": "automatica",
       "ruta": "skills/pick-ui-library/SKILL.md",
+      "revision": "82d613b20ae1ef6e8c1951232d8f8edabf784f95",
+      "integridad": "sha256-v1-fe31b81222851efaabd6b56f1d2d9bcc9ba6413deefb32600cb3798e4eaa353c",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -679,7 +685,7 @@
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "mapcn": {
       "conflicts_with": [],
@@ -691,6 +697,9 @@
       "repo": "AnmolSaini16/mapcn",
       "modo": "automatica",
       "ruta": "skills/mapcn/SKILL.md",
+      "revision": "b1a4e82677b9ae84ae07a87a86a24b90ae3ef181",
+      "integridad": "sha256-v1-e21a282396bd7da7d84c06c5b3559fdbb90386bec858a6ae6b73b3cb9cea3628",
+      "aviso": "Revisa el registro y las dependencias; autoriza los servicios de mapas por separado.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -699,27 +708,7 @@
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
-    },
-    "next-best-practices": {
-      "conflicts_with": [],
-      "plugin_claude": null,
-      "instalar": "npx skills add vercel-labs/openreview --skill next-best-practices {agentes}",
-      "id": "next-best-practices",
-      "para_que": "Convenciones de Next.js App Router, RSC, datos, metadata y route handlers",
-      "origen": "externa",
-      "repo": "vercel-labs/openreview",
-      "modo": "automatica",
-      "ruta": ".agents/skills/next-best-practices/SKILL.md",
-      "scope": "proyecto",
-      "cuando": {
-        "modulos": [
-          "next-react"
-        ]
-      },
-      "nivel": "recomendada",
-      "licencia": "NONE",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "vercel-react-best-practices": {
       "conflicts_with": [],
@@ -731,6 +720,9 @@
       "repo": "vercel-labs/agent-skills",
       "modo": "automatica",
       "ruta": "skills/react-best-practices/SKILL.md",
+      "revision": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "integridad": "sha256-v1-719ad17a7d732787f87cd0d8bb4218b566c90419c33e1b6f8c4c9db728fc0af1",
+      "aviso": "Autoriza cada petición antes de servir datos desde una caché compartida.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -739,7 +731,7 @@
       },
       "nivel": "recomendada",
       "licencia": "NONE",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "better-auth-best-practices": {
       "conflicts_with": [],
@@ -751,6 +743,9 @@
       "repo": "better-auth/skills",
       "modo": "automatica",
       "ruta": "better-auth/best-practices/SKILL.md",
+      "revision": "20c9e88a5c007461a703f1c213572b073196113e",
+      "integridad": "sha256-v1-a7ee7f67566f9e5d9c55d350fedb743ca79fa536d01b56abb9e407b73ebb905e",
+      "aviso": "Confirma entorno y autorización antes de instalar o migrar.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -759,7 +754,7 @@
       },
       "nivel": "recomendada",
       "licencia": "NONE",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "better-auth-security-best-practices": {
       "conflicts_with": [],
@@ -771,6 +766,8 @@
       "repo": "better-auth/skills",
       "modo": "automatica",
       "ruta": "security/SKILL.md",
+      "revision": "20c9e88a5c007461a703f1c213572b073196113e",
+      "integridad": "sha256-v1-03d5619248d0615ea73396b0b3e1f6d2fd8a9ea8bf51309e67e9a0be76fc2baa",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -779,7 +776,7 @@
       },
       "nivel": "obligatoria",
       "licencia": "NONE",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "organization-best-practices": {
       "conflicts_with": [],
@@ -791,6 +788,9 @@
       "repo": "better-auth/skills",
       "modo": "automatica",
       "ruta": "better-auth/organization/SKILL.md",
+      "revision": "20c9e88a5c007461a703f1c213572b073196113e",
+      "integridad": "sha256-v1-dff4610d857f2a6ddef771d172bf13fa567e13e58226d87fe404b036f3c565d5",
+      "aviso": "No apliques migraciones sin confirmar la base y el entorno.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -799,7 +799,7 @@
       },
       "nivel": "opcional",
       "licencia": "NONE",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "neon-postgres": {
       "conflicts_with": [],
@@ -809,8 +809,8 @@
       "para_que": "Neon Postgres (conexión, ramas, Drizzle) con su MCP en Claude",
       "origen": "externa",
       "repo": "neondatabase/agent-skills",
-      "modo": "automatica",
-      "ruta": "skills/neon-postgres/SKILL.md",
+      "modo": "manual",
+      "motivo_manual": "El CISO no la aprueba para instalación automática (riesgo ALTA): tk la recomienda pero no la instala",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -819,6 +819,7 @@
         "opcion": "neon"
       },
       "nivel": "recomendada",
+      "aviso": "Trae otra skill sin fijar, lee y modifica .env con la credencial de la base y propone un plan de pago.",
       "licencia": "Apache-2.0",
       "verificado": "2026-11-07"
     },
@@ -830,8 +831,8 @@
       "para_que": "Turso (SQLite/libSQL) con buenas prácticas de conexión y réplicas",
       "origen": "externa",
       "repo": "tursodatabase/agent-skills",
-      "modo": "automatica",
-      "ruta": "skills/turso-db/SKILL.md",
+      "modo": "manual",
+      "motivo_manual": "El CISO no la aprueba para instalación automática (riesgo ALTA): tk la recomienda pero no la instala",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -840,6 +841,7 @@
         "opcion": "turso"
       },
       "nivel": "recomendada",
+      "aviso": "Un ejemplo de Vite mete TURSO_AUTH_TOKEN en el JavaScript público.",
       "licencia": "MIT",
       "verificado": "2026-11-07"
     },
@@ -853,6 +855,8 @@
       "repo": "mongodb/agent-skills",
       "modo": "automatica",
       "ruta": "skills/mongodb-connection/SKILL.md",
+      "revision": "8ac2ad547e92e29c2c4e4ceb692088a214e14967",
+      "integridad": "sha256-v1-44876a1dc66fbfe55669d08e88d390b864ff6782ec8b3b5004cdf1681919cbe7",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -862,7 +866,7 @@
       },
       "nivel": "recomendada",
       "licencia": "Apache-2.0",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "mongodb-schema-design": {
       "conflicts_with": [],
@@ -874,6 +878,8 @@
       "repo": "mongodb/agent-skills",
       "modo": "automatica",
       "ruta": "skills/mongodb-schema-design/SKILL.md",
+      "revision": "8ac2ad547e92e29c2c4e4ceb692088a214e14967",
+      "integridad": "sha256-v1-d0d3a928c60614857ece8f755ee3920c88237aefaca36a8a1e51dbebdf96acdc",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -883,7 +889,7 @@
       },
       "nivel": "recomendada",
       "licencia": "Apache-2.0",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "resend": {
       "conflicts_with": [],
@@ -893,8 +899,8 @@
       "para_que": "Enviar correos con Resend (API, dominios, webhooks)",
       "origen": "externa",
       "repo": "resend/resend-skills",
-      "modo": "automatica",
-      "ruta": "skills/resend/SKILL.md",
+      "modo": "manual",
+      "motivo_manual": "El CISO no la aprueba para instalación automática (riesgo ALTA): tk la recomienda pero no la instala",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -902,6 +908,7 @@
         ]
       },
       "nivel": "recomendada",
+      "aviso": "Registra el cuerpo de los correos entrantes, un script vuelca plantillas con la clave activa y propone un túnel público.",
       "licencia": "MIT",
       "verificado": "2026-11-07"
     },
@@ -915,6 +922,9 @@
       "repo": "resend/resend-skills",
       "modo": "automatica",
       "ruta": "skills/react-email/SKILL.md",
+      "revision": "65076ed4dbfc3c3d1635f0e112538b0e4effabfc",
+      "integridad": "sha256-v1-13c3ff4bf13d06d74e93f00d2a04fd773bdc7dc3d40a07772d8fe0e8277b50be",
+      "aviso": "Renderiza en local; pide permiso antes de enviar o subir plantillas.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -923,7 +933,7 @@
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "email-best-practices": {
       "conflicts_with": [],
@@ -935,6 +945,8 @@
       "repo": "resend/resend-skills",
       "modo": "automatica",
       "ruta": "skills/email-best-practices/SKILL.md",
+      "revision": "65076ed4dbfc3c3d1635f0e112538b0e4effabfc",
+      "integridad": "sha256-v1-c5b96b3c1df92b1145626a740f0aa96ba6d1fb10b8e6ce4d363f5f44ecb3dad1",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -943,7 +955,7 @@
       },
       "nivel": "recomendada",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "stripe": {
       "conflicts_with": [],
@@ -1027,6 +1039,8 @@
       "repo": "mattpocock/skills",
       "modo": "automatica",
       "ruta": "skills/engineering/tdd/SKILL.md",
+      "revision": "61703f8f71d668e40369940cc95e0d758d02e67b",
+      "integridad": "sha256-v1-3aa47be89679e144651a8b164b2cb0a680a2fcdca1c7357c01024fbfc5ddd7b2",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1035,7 +1049,7 @@
       },
       "nivel": "opcional",
       "licencia": "MIT",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "playwright": {
       "conflicts_with": [],
@@ -1065,8 +1079,8 @@
       "para_que": "Auditoría de seguridad en 6 fases con verificación adversarial y REPORT.md",
       "origen": "externa",
       "repo": "cloudflare/security-audit-skill",
-      "modo": "automatica",
-      "ruta": "skills/security-audit/SKILL.md",
+      "modo": "manual",
+      "motivo_manual": "El CISO no la aprueba para instalación automática (riesgo ALTA): tk la recomienda pero no la instala",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1074,6 +1088,7 @@
         ]
       },
       "nivel": "recomendada",
+      "aviso": "Lanza revisores que heredan el entorno y pueden leer fuera de las rutas autorizadas.",
       "licencia": "MIT",
       "verificado": "2026-11-07"
     },
@@ -1127,6 +1142,9 @@
       "repo": "vercel/eve",
       "modo": "automatica",
       "ruta": "skills/eve/SKILL.md",
+      "revision": "2a2f22d65cecd55af42acc733ad36a140f3ca075",
+      "integridad": "sha256-v1-ecf7f5cd22b629cb072cf0f4f194fdf2df7ea211616b57925d94aa2cdb24c666",
+      "aviso": "No instales ni generes un proyecto sin permiso.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1136,7 +1154,7 @@
       },
       "nivel": "recomendada",
       "licencia": "Apache-2.0",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     },
     "ai-sdk": {
       "conflicts_with": [],
@@ -1148,6 +1166,9 @@
       "repo": "vercel/ai",
       "modo": "automatica",
       "ruta": "skills/ai-sdk/SKILL.md",
+      "revision": "79d95b1053bb2bead60a96c13a6d04ad849f217d",
+      "integridad": "sha256-v1-f2eec505db3db2e69bd75fe6077f41a54f13c1fde09541884d73d1d9efce80b4",
+      "aviso": "Pide permiso antes de instalar; usa DevTools solo con datos de prueba.",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1157,7 +1178,7 @@
       },
       "nivel": "recomendada",
       "licencia": "NOASSERTION",
-      "verificado": "2026-11-07"
+      "verificado": "2026-12-18"
     }
   }
 }

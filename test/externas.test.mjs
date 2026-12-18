@@ -11,7 +11,10 @@ import { doctor } from "../src/maintain.mjs";
 import { hashExternalDirV1 } from "../src/external-integrity.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Estos tests miran el diagnóstico de doctor con un catálogo sin pins: parten de una copia del real sin
+// revisión ni integridad (el real ya trae sus 24 fijadas; lo que dice eso lo fija external-catalog.test.mjs).
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
+for (const s of Object.values(catalog.skills)) if (s.modo === "automatica") { delete s.revision; delete s.integridad; }
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
 const quiet = () => {};
 const SHA = "0123456789abcdef0123456789abcdef01234567";

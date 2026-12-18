@@ -199,7 +199,7 @@ test("isGithubRepo, isSafeSkillPath e isCanonicalId", () => {
   for (const mal of ["docs.stripe.com", "https://github.com/a/b", "a/b/c", "a", "-a/b", "a/", "/b", "a/..", "./b", "git@github.com:a/b", "a b/c", ""]) assert.equal(isGithubRepo(mal), false, mal);
   for (const ok of ["SKILL.md", "skills/x/SKILL.md", "a/b/c/SKILL.md"]) assert.equal(isSafeSkillPath(ok), true, ok);
   for (const mal of ["skills/x/skill.md", "skills/x/README.md", "/SKILL.md", "../SKILL.md", "a/../SKILL.md", "a\\SKILL.md", "a//SKILL.md", "a/SKILL.md\n", "", "SKILL.md/x"]) assert.equal(isSafeSkillPath(mal), false, JSON.stringify(mal));
-  for (const ok of ["tdd", "next-best-practices", "ai-sdk", "a1"]) assert.equal(isCanonicalId(ok), true, ok);
+  for (const ok of ["tdd", "mongodb-schema-design", "ai-sdk", "a1"]) assert.equal(isCanonicalId(ok), true, ok);
   for (const mal of ["TDD", "a_b", "-a", "a-", "a--b", "constructor", "__proto__", "prototype", "a b", "", "a/b", "..", "toString"]) assert.equal(isCanonicalId(mal), false, mal);
 });
 

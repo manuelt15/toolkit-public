@@ -141,10 +141,10 @@ test("un enlace roto con destino dentro del proyecto tambien se rechaza", () => 
   assert.throws(() => resolveInside(cwd, "colgante.md"), /enlace roto/);
 });
 
-// Hallazgo 004 (antes): tras los comandos de terceros, la reescritura de lock/pending/AGENTS.md
-// volvía a comprobar la ruta. tk ya no ejecuta instaladores de terceros: aunque un runner
-// dejara AGENTS.md como enlace, no se llama y no se escribe fuera.
-test("execute no ejecuta instaladores de terceros y no escribe fuera aunque AGENTS.md sea un enlace", () => {
+// Hallazgo 004: tras los comandos de terceros, la reescritura de lock/pending/AGENTS.md vuelve a comprobar la
+// ruta. Con las externas ya fijadas el instalador sí se llama (con permiso): si deja AGENTS.md como enlace a un
+// fichero de fuera, tk se niega a reescribirlo y no escribe fuera.
+test("execute no escribe fuera aunque un instalador deje AGENTS.md como enlace", () => {
   const cwd = tmp(), fuera = tmp();
   const ROOT = join(import.meta.dirname, "..");
   const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
@@ -155,12 +155,12 @@ test("execute no ejecuta instaladores de terceros y no escribe fuera aunque AGEN
     llamado = true;
     rmSync(join(cwd, "AGENTS.md"));
     symlinkSync(externo, join(cwd, "AGENTS.md"));
-    return true;
+    return { status: 1, stdout: "", stderr: "" };
   };
   const cfg = configFromFlags(catalog,
     { preset: "landing", modules: ["testing"], options: {}, skills: ["tdd"], alsoInProject: [], description: "Web de prueba", design: { kind: "reference" } },
     { agents: ["claude-code", "codex", "hermes-agent"], globalSkills: {} }, { chosen: null });
-  execute(cfg, catalog, { cwd, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk", dryRun: false, consent: "todos", runner, log: () => {} });
-  assert.equal(llamado, false);
+  assert.throws(() => execute(cfg, catalog, { cwd, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk", dryRun: false, consent: "todos", runner, log: () => {} }), /sale del proyecto/);
+  assert.equal(llamado, true);
   assert.equal(readFileSync(externo, "utf8"), "export PATH=x\n");
 });

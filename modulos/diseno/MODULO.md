@@ -6,7 +6,7 @@ gives: Componentes shadcn sobre Radix construidos desde tu sistema de diseño, s
 costs: Dependencias de shadcn y @shadcn/lint; definir DESIGN.md antes de la primera pantalla
 requires: []
 conflicts: []
-skills: [diseno-propio, shadcn, design-taste-frontend, emil-design-eng, apple-design, animation-vocabulary, improve-animations, find-animation-opportunities, review-animations, pick-ui-library]
+skills: [diseno-propio, shadcn, emil-design-eng, apple-design, animation-vocabulary, improve-animations, find-animation-opportunities, review-animations, pick-ui-library]
 ---
 
 # Módulo: diseño
@@ -14,8 +14,8 @@ skills: [diseno-propio, shadcn, design-taste-frontend, emil-design-eng, apple-de
 ## Qué incluye
 | Pieza | Tipo | Para qué |
 |---|---|---|
-| shadcn/ui | Componentes + skill oficial | Base de componentes que son tuyos (se copian al proyecto) |
-| Taste Skill (Leonxlnx) | Skills | Evitar frontends genéricos ("anti-slop") |
+| shadcn/ui | Componentes + skill oficial (manual: tk la recomienda y no la instala) | Base de componentes que son tuyos (se copian al proyecto) |
+| `diseno-propio` | Skill propia | Criterio anti-genérico ("anti-slop") sobre tu DESIGN.md |
 | Skills de Emil Kowalski | Skills | Animación, detalle de UI, `emil-design-eng`, `apple-design`... |
 | `@shadcn/lint` | Linter (npm) | Que el agente no se salte el sistema de diseño (colores crudos, restyle) |
 | getdesign.md | Referencia | Estructura de DESIGN.md y ejemplos de marcas reales |
@@ -40,14 +40,12 @@ Cualquier proyecto con interfaz.
 
 ## Decisiones
 - ¿Sistema propio, importado (Figma, tokens) o partir de un DESIGN.md de getdesign.md?
-- ¿Qué variante de Taste? (`design-taste-frontend` por defecto; hay minimalist, brutalist, soft...)
 
 ## Instalación
 ```bash
 npm install -D shadcn@^4.23.0
 npx shadcn init --base radix
 npx skills add shadcn-ui/ui --skill shadcn -a <agente>
-npx skills add Leonxlnx/taste-skill --skill design-taste-frontend -a <agente>
 npx skills@latest add emilkowalski/skills -a <agente>
 npm install -D @shadcn/lint eslint @typescript-eslint/parser
 ```

@@ -100,22 +100,25 @@ test("la colección de Matt Pocock tapa grill-me y tdd sueltas", () => {
   assert.ok(!all.includes("grill-me") && !all.includes("tdd"));
 });
 
-test("diseno trae diseno-propio como obligatoria y Taste solo como opcional con aviso", () => {
+test("diseno trae diseno-propio como obligatoria, shadcn como recomendada manual con aviso y ya no ofrece Taste", () => {
   const p = planSkills(catalog, { modules: ["diseno"] });
   assert.ok(ids(p.byLevel.obligatoria).includes("diseno-propio"));
-  const taste = p.byLevel.opcional.find((s) => s.id === "design-taste-frontend");
-  assert.ok(taste, "Taste sigue disponible como opcional");
-  assert.match(taste.aviso, /riesgo crítico/);
-  assert.ok(!ids(p.byLevel.recomendada).includes("design-taste-frontend"));
+  const shadcn = p.byLevel.recomendada.find((s) => s.id === "shadcn");
+  assert.ok(shadcn, "shadcn se sigue recomendando");
+  assert.match(shadcn.aviso, /npx shadcn@latest/);
+  assert.ok(![...Object.values(p.byLevel).flat()].some((s) => s.id === "design-taste-frontend"));
 });
 
 test("el aviso de una skill se enseña antes de ejecutar su comando", () => {
   const cwd = tmp();
   const lines = [];
-  const cfg = newConfig({ skills: ["design-taste-frontend"] });
-  execute(cfg, catalog, { cwd, ...ROOTS, dryRun: true, log: (l) => lines.push(l) });
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: true, consent: "todos", log: (l) => lines.push(l) });
   const out = lines.join("\n");
-  assert.ok(out.indexOf("aviso de design-taste-frontend") < out.indexOf("instalación manual (tk no la ejecuta ni ha verificado ese contenido): npx skills add Leonxlnx"), out);
+  const a = out.indexOf("aviso de find-skills");
+  assert.ok(a >= 0, out);
+  const cmd = out.indexOf("Ejecutará en una carpeta temporal:", a);
+  assert.ok(a < cmd, out);
+  assert.ok(out.indexOf("Origen: vercel-labs/skills") < a, "primero el origen y el commit, luego el aviso, luego el comando");
 });
 
 test("mapas arrastra diseno por requires", () => {
@@ -123,8 +126,8 @@ test("mapas arrastra diseno por requires", () => {
 });
 
 test("marca las skills que ya están en global", () => {
-  const p = planSkills(catalog, { modules: ["next-react"], globalSkills: { "next-best-practices": { dirs: ["~/.claude/skills"], source: null } } });
-  const s = p.byLevel.recomendada.find((x) => x.id === "next-best-practices");
+  const p = planSkills(catalog, { modules: ["next-react"], globalSkills: { "vercel-react-best-practices": { dirs: ["~/.claude/skills"], source: null } } });
+  const s = p.byLevel.recomendada.find((x) => x.id === "vercel-react-best-practices");
   assert.deepEqual(s.global.dirs, ["~/.claude/skills"]);
 });
 
@@ -203,7 +206,8 @@ test("aplica: ficheros, skills propias copiadas, enlaces relativos, git y lock",
   assert.match(lock.skills.find((s) => s.id === "cierre").hash, /^sha256-/);
   assert.equal(lock.skills.find((s) => s.id === "shadcn").estado, "pendiente");
   const pending = readFileSync(join(cwd, "memory/pending.md"), "utf8");
-  assert.match(pending, /Instalar la skill `shadcn`/);
+  assert.match(pending, /Paso manual: npx skills add shadcn-ui\/ui --skill shadcn/);
+  assert.match(pending, /Instalar la skill `verification-before-completion`/);
   assert.match(agents, /`shadcn`: .*\(pendiente de instalar/);
   assert.doesNotMatch(agents, /`cierre`: .*pendiente de instalar/);
   const email = spawnSync("git", ["config", "user.email"], { cwd, encoding: "utf8" }).stdout.trim();
@@ -225,11 +229,11 @@ test("repetir no duplica nada y lo que tocó el usuario se guarda como .bak", ()
   assert.equal(readFileSync(join(cwd, bak), "utf8"), "editado a mano\n");
 });
 
-test("consentimiento: --install obligatorios ya no ejecuta nada y todas las externas quedan pendientes", () => {
+test("consentimiento: sin --install ninguna externa se ejecuta y todas quedan pendientes", () => {
   const cwd = tmp();
-  const runner = () => assert.fail("tk no ejecuta instaladores de terceros");
+  const runner = () => assert.fail("tk no ejecuta instaladores de terceros sin permiso");
   const cfg = newConfig({ preset: "saas", options: { datos: "neon" } });
-  execute(cfg, catalog, { cwd, ...ROOTS, dryRun: false, consent: "obligatorios", runner, log: quiet });
+  execute(cfg, catalog, { cwd, ...ROOTS, dryRun: false, consent: "ninguno", runner, log: quiet });
   const lock = JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
   assert.equal(lock.skills.find((s) => s.id === "better-auth-security-best-practices").estado, "pendiente");
   assert.equal(lock.skills.find((s) => s.id === "resend").estado, "pendiente");
@@ -238,11 +242,13 @@ test("consentimiento: --install obligatorios ya no ejecuta nada y todas las exte
   assert.match(agents, /`resend`: .*pendiente/);
 });
 
-test("consentimiento: --install proyecto tampoco ejecuta nada", () => {
+test("consentimiento: --install proyecto no toca las globales ni las manuales", () => {
   const cwd = tmp();
   const ran = [];
-  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, consent: "proyecto", runner: (a) => { ran.push(a.join(" ")); return true; }, log: quiet });
-  assert.deepEqual(ran, []);
+  // runner que falla siempre: se ve qué intenta tk sin instalar nada
+  execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, consent: "proyecto", runner: (spec) => { ran.push(spec.argv.join(" ")); return { status: 1, stdout: "", stderr: "sin red" }; }, log: quiet });
+  assert.ok(ran.length > 0, "las de proyecto con pins sí se intentan");
+  assert.ok(!ran.some((c) => /--skill (grill-me|find-skills|humanizer|shadcn|systematic-debugging)\b/.test(c)), ran.join("\n"));
   const lock = JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
   assert.equal(lock.skills.find((s) => s.id === "grill-me").estado, "pendiente");
 });
@@ -256,12 +262,12 @@ test("plugins de Claude: paso manual en Claude y la skill para los demás agente
 });
 
 test("las skills que ya están en global no se reinstalan salvo que se pidan en el proyecto", () => {
-  const det = { agents: ["codex"], globalSkills: { "next-best-practices": { dirs: ["~/.agents/skills"] } } };
+  const det = { agents: ["codex"], globalSkills: { "vercel-react-best-practices": { dirs: ["~/.agents/skills"] } } };
   const base = { preset: "landing", modules: [], options: {}, skills: [], design: { kind: "reference" } };
   const a = configFromFlags(catalog, { ...base, alsoInProject: [] }, det, { chosen: null });
-  assert.equal(a.skills.find((s) => s.id === "next-best-practices").scope, "global");
-  const b = configFromFlags(catalog, { ...base, alsoInProject: ["next-best-practices"] }, det, { chosen: null });
-  assert.equal(b.skills.find((s) => s.id === "next-best-practices").scope, "proyecto");
+  assert.equal(a.skills.find((s) => s.id === "vercel-react-best-practices").scope, "global");
+  const b = configFromFlags(catalog, { ...base, alsoInProject: ["vercel-react-best-practices"] }, det, { chosen: null });
+  assert.equal(b.skills.find((s) => s.id === "vercel-react-best-practices").scope, "proyecto");
 });
 
 // ── identidad git ───────────────────────────────────────────────────────────
@@ -553,8 +559,9 @@ test("doctor --fix no escribe fuera del proyecto con un lock manipulado", () => 
 test("los agentes desconocidos nunca llegan a los argumentos de npx", () => {
   const steps = externalSteps(catalog, [{ id: "tdd" }], ["codex", "--evil", "-g"]);
   assert.deepEqual(steps[0].agents, ["codex"]);
-  assert.deepEqual(steps[0].text.split(" ").filter((a, i, all) => all[i - 1] === "-a"), ["codex"]);
-  assert.ok(!steps[0].text.includes("--evil"));
+  assert.ok(steps[0].argv, "tdd está fijada: lleva el comando exacto");
+  assert.deepEqual(steps[0].argv.filter((a, i, all) => all[i - 1] === "--agent"), ["codex"]);
+  assert.ok(!steps[0].text.includes("--evil") && !steps[0].argv.includes("--evil") && !steps[0].argv.includes("-g"));
   const cwd = tmp();
   execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
   assert.throws(() => addSkill(cwd, "__proto__", { ...MAINT, log: quiet }), /no está en el catálogo/);
@@ -573,11 +580,11 @@ test("skills add: externa sin --install queda pendiente en lock, pending y AGENT
   assert.match(readFileSync(join(cwd, "AGENTS.md"), "utf8"), /## Este proyecto\nWeb de prueba/, "el bloque del proyecto no se toca");
 });
 
-test("skills add: con consentimiento tampoco se ejecuta sin pins en el catálogo: queda pendiente; desconocida da error claro", () => {
+test("skills add: una manual nunca se ejecuta, ni con permiso: queda pendiente; desconocida da error claro", () => {
   const cwd = tmp();
   execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
-  addSkill(cwd, "tdd", { ...MAINT, consent: "todos", runner: () => assert.fail("sin revisión aprobada no se ejecuta nada"), log: quiet });
-  assert.equal(JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8")).skills.find((s) => s.id === "tdd").estado, "pendiente");
+  addSkill(cwd, "shadcn", { ...MAINT, consent: "todos", runner: () => assert.fail("una manual no se ejecuta"), log: quiet });
+  assert.equal(JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8")).skills.find((s) => s.id === "shadcn").estado, "pendiente");
   assert.throws(() => addSkill(cwd, "no-existe", { ...MAINT, log: quiet }), /no está en el catálogo/);
 });
 

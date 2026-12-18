@@ -21,7 +21,13 @@ import { updateExternalPending } from "../src/project.mjs";
 import { SHA, SHA2, tmp, entradaAprobada, fakeRunner, escribirArbol, skillFiles } from "./external-fixtures.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const real = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
+// El catálogo real ya trae los pins aprobados. Estos tests ejercitan la maquinaria de instalación con
+// pins de fixture (huella calculada sobre ficheros de prueba) y con el resto sin fijar, así que parten
+// de una copia del real sin revisión ni integridad. Lo que dice el catálogo real con sus pins lo fijan
+// external-catalog.test.mjs y los tests de --dry-run con el CLI de más abajo.
+const realConPins = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
+const real = structuredClone(realConPins);
+for (const s of Object.values(real.skills)) if (s.modo === "automatica") { delete s.revision; delete s.integridad; }
 const AGENTES = ["claude-code", "codex", "hermes-agent"];
 const NOW = () => new Date("2026-12-18T12:00:00.000Z");
 const MAINT = { root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk" };
@@ -38,7 +44,7 @@ function fx(ids, extra = /** @type {any} */ ({})) {
   return c;
 }
 const todasAuto = () => Object.values(real.skills).filter((s) => s.origen === "externa" && s.modo === "automatica").map((s) => s.id);
-const BASE = ["tdd", "shadcn", "grill-me"];
+const BASE = ["tdd", "emil-design-eng", "grill-me"];
 
 // Runner falso que sirve a varios ids (lee --skill del argv) y guarda lo recibido
 function runnerPara(catalog, opts = /** @type {any} */ ({})) {
@@ -115,8 +121,9 @@ test("--yes no concede permiso de instalar: sin --install, ninguna instalación 
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /Instalaciones de terceros: ninguna autorizada \(sin --install; --yes no concede permiso de instalar\)/);
   assert.doesNotMatch(r.stdout, /autorizadas con --install/);
-  assert.ok(!existsSync(join(cwd, ".agents/skills/systematic-debugging")), "ninguna externa instalada");
-  assert.match(leer(join(cwd, "memory/pending.md")), /Instalar la skill `systematic-debugging`/);
+  assert.ok(!existsSync(join(cwd, ".agents/skills/verification-before-completion")), "ninguna externa instalada");
+  assert.match(leer(join(cwd, "memory/pending.md")), /Instalar la skill `verification-before-completion`/);
+  assert.match(leer(join(cwd, "memory/pending.md")), /Paso manual: npx skills add obra\/superpowers --skill systematic-debugging/);
 });
 
 test("--dry-run --install todos: enseña el plan y el resumen, no escribe nada y sale 0", () => {
@@ -125,9 +132,13 @@ test("--dry-run --install todos: enseña el plan y el resumen, no escribe nada y
   const r = cli(["--preset", "landing", "--dry-run", "--install", "todos"], cwd, home);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /Instalaciones de terceros: autorizadas con --install todos/);
-  assert.match(r.stdout, /Sin revisión aprobada en esta versión de tk/);
+  assert.match(r.stdout, /Revisión aprobada: 97dc068369c333513f644050f39315cb745d73d4/); // find-skills, commit completo
+  assert.match(r.stdout, /! aviso de find-skills: .*sin confirmar/);
+  assert.match(r.stdout, /Pasos manuales \(tk no los ejecutará\)[\s\S]*systematic-debugging[\s\S]*shadcn/);
   assert.match(r.stdout, /Resumen \(dry-run: no se ha ejecutado ni escrito nada\)/);
-  assert.match(r.stdout, /Sin fijar en el catálogo \(instalación manual\): 9\n/);
+  assert.match(r.stdout, /Sin fijar en el catálogo \(instalación manual\): 0\n/);
+  assert.match(r.stdout, /No ejecutadas \(dry-run\) y sujetas a permiso: 6\n/);
+  assert.match(r.stdout, /Pasos manuales: 2\n/);
   assert.deepEqual([readdirSync(cwd), readdirSync(home)], [[], [".claude"]]);
 });
 
@@ -204,11 +215,11 @@ test("el plan también sale antes del runner en skills add", () => {
 
 // ── los cuatro modos en tk new ───────────────────────────────────────────────
 
-const MODOS = { ninguno: [], obligatorios: ["shadcn"], proyecto: ["shadcn", "tdd"], todos: ["grill-me", "shadcn", "tdd"] };
+const MODOS = { ninguno: [], obligatorios: ["emil-design-eng"], proyecto: ["emil-design-eng", "tdd"], todos: ["emil-design-eng", "grill-me", "tdd"] };
 
 for (const [consent, instaladas] of Object.entries(MODOS)) {
   test(`tk new --install ${consent}: instala exactamente lo autorizado, informa por skill y deja el inventario final`, () => {
-    const cat = fx(BASE, { shadcn: { nivel: "obligatoria" } });
+    const cat = fx(BASE, { "emil-design-eng": { nivel: "obligatoria" } });
     const cwd = tmp(), home = tmp(), lines = [], runner = runnerPara(cat);
     const out = montar(cwd, cat, { home, consent, runner, log: (l) => lines.push(l) });
     const log = lines.join("\n");
@@ -234,7 +245,7 @@ for (const [consent, instaladas] of Object.entries(MODOS)) {
     if (instaladas.length) assert.match(log, /→ Ejecutando: .* add mattpocock\/skills@5a66678|→ Ejecutando: /);
     assert.match(log, new RegExp(`Instaladas y verificadas: ${instaladas.length}\\n`));
     assert.match(log, new RegExp(`Pendientes por consentimiento: ${BASE.length - instaladas.length}\\n`));
-    assert.match(log, /Sin fijar en el catálogo \(instalación manual\): 7\n/);
+    assert.match(log, /Sin fijar en el catálogo \(instalación manual\): 4\n/);
     assert.match(log, /Fallidas: 0\n {2}Conflictos: 0/);
   });
 }
@@ -245,7 +256,7 @@ test("tk new sin consent (el valor por defecto) no instala nada aunque haya pins
   const out = montar(tmp(), cat, { home: tmp(), runner });
   assert.deepEqual(idsDe(runner), []);
   assert.equal(out.code, 0);
-  assert.equal(out.results.filter((r) => r.status === "skipped").length, 10);
+  assert.equal(out.results.filter((r) => r.status === "skipped").length, 7);
 });
 
 test("tk new --dry-run con permiso total: plan y resumen, sin runner, sin ficheros y sin carpeta temporal", () => {
@@ -267,7 +278,7 @@ test("un fallo no arrastra a las demás: queda pendiente sin huella ni fecha, co
   const out = montar(cwd, cat, { home: tmp(), consent: "todos", runner, log: (l) => lines.push(l) });
   const log = lines.join("\n");
   assert.equal(out.code, 1);
-  assert.deepEqual(out.results.filter((r) => BASE.includes(r.id)).map((r) => [r.id, r.status]).sort(), [["grill-me", "verified"], ["shadcn", "verified"], ["tdd", "failed"]]);
+  assert.deepEqual(out.results.filter((r) => BASE.includes(r.id)).map((r) => [r.id, r.status]).sort(), [["emil-design-eng", "verified"], ["grill-me", "verified"], ["tdd", "failed"]]);
   assert.deepEqual([entrada(cwd, "tdd").estado, entrada(cwd, "tdd").revision, entrada(cwd, "tdd").hash, entrada(cwd, "tdd").instalado], ["pendiente", null, null, null]);
   assert.ok(!existsSync(join(cwd, ".agents/skills/tdd")));
   assert.match(leer(join(cwd, "memory/pending.md")), /- Reintentar la skill `tdd`: .*\(`tk skills add tdd --install proyecto`\)/);
@@ -531,12 +542,14 @@ function proyectoVerde() {
   return { cat, cwd, home };
 }
 
-test("doctor --strict con externas aprobadas, intactas y verificadas: ni errores ni avisos, sale 0", () => {
+test("doctor con externas aprobadas, intactas y verificadas: sin errores; solo avisa de las manuales pendientes (systematic-debugging y shadcn)", () => {
   const { cat, cwd, home } = proyectoVerde();
   const r = doctor(cwd, mantener(cat, home));
-  assert.deepEqual([r.errors, r.warnings], [[], []]);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.warnings, ["Skill systematic-debugging pendiente de instalar a mano", "Skill shadcn pendiente de instalar a mano"]);
   assert.ok(r.ok.some((l) => /^tdd verificada: revisión 5a66678, contenido igual al aprobado/.test(l)), r.ok.join("\n"));
-  assert.equal(doctorExit(r, { strict: true }), 0);
+  assert.equal(doctorExit(r), 0);
+  assert.equal(doctorExit(r, { strict: true }), 1, "una manual pendiente sigue siendo un aviso para --strict");
 });
 
 test("doctor con contenido alterado: error de integridad, sale 1, y --fix no la toca ni la da por buena", () => {
@@ -682,7 +695,7 @@ test("no existe un segundo camino de ejecución: new, add y doctor solo lanzan p
     doctor(cwd, mantener(cat, home, { fix: true }));
   }, (n, a) => n === "execFileSync" && a[0] === "git");
   assert.deepEqual(lanzados, []);
-  assert.ok(runner.calls.length >= 11, "todo lo instalado pasó por el runner inyectado");
+  assert.ok(runner.calls.length >= 8, "todo lo instalado pasó por el runner inyectado");
 });
 
 test("detect: ~/.hermes/skills cuenta entre los lugares de skills globales", () => {

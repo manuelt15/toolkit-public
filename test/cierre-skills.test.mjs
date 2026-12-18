@@ -14,7 +14,11 @@ import { externalSteps, runApproved, installApproved, runSteps } from "../src/ex
 import * as wizard from "../src/wizard.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Estos tests fijan lo que pasa con un catálogo SIN pins (nada llega al runner): parten de una copia del
+// real sin revisión ni integridad. Con las 24 fijadas del catálogo real, lo cubren external-cli.test.mjs
+// y external-catalog.test.mjs.
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
+for (const s of Object.values(catalog.skills)) if (s.modo === "automatica") { delete s.revision; delete s.integridad; }
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-cierre-skills-"));
 const quiet = () => {};
 const AGENTES = ["claude-code", "codex", "hermes-agent"];
@@ -33,7 +37,7 @@ const marcar = (cwd, id, cambios) => ponLock(cwd, (l) => Object.assign(l.skills.
 
 // ── fase 1: tk no ejecuta instaladores de terceros ───────────────────────────
 
-test("tk new con el catálogo actual (sin pins): ninguna llega al runner con ningún permiso y cada externa queda como instalación manual", () => {
+test("tk new con un catálogo sin pins: ninguna llega al runner con ningún permiso y cada externa queda como instalación manual", () => {
   for (const consent of ["todos", "proyecto", "obligatorios", "ninguno"]) {
     const cwd = tmp(), lines = [];
     montar(cwd, { consent, runner: sinInstaladores, log: (l) => lines.push(l) });
@@ -44,7 +48,7 @@ test("tk new con el catálogo actual (sin pins): ninguna llega al runner con nin
     const pending = readFileSync(join(cwd, "memory/pending.md"), "utf8");
     assert.match(pending, /Instalar la skill `tdd`: `npx skills add mattpocock\/skills --skill tdd .*` \(a mano; tk no ha verificado ese contenido\)/, consent);
     assert.match(lines.join("\n"), /instalación manual.*npx skills add mattpocock\/skills --skill tdd/, consent);
-    assert.match(lines.join("\n"), /Sin fijar en el catálogo \(instalación manual\): 10\n/, consent);
+    assert.match(lines.join("\n"), /Sin fijar en el catálogo \(instalación manual\): 7\n/, consent);
   }
 });
 
@@ -55,7 +59,7 @@ test("tk new --dry-run tampoco ejecuta nada y muestra el comando como manual", (
   assert.doesNotMatch(lines.join("\n"), /ejecutaría/);
 });
 
-test("tk skills add con el catálogo actual: ni con --install todos llega al runner; queda pendiente con su línea manual", () => {
+test("tk skills add con un catálogo sin pins: ni con --install todos llega al runner; queda pendiente con su línea manual", () => {
   const cwd = tmp(), lines = [];
   montar(cwd, { runner: sinInstaladores });
   addSkill(cwd, "emil-design-eng", { ...MAINT, consent: "todos", runner: sinInstaladores, log: (l) => lines.push(l) });

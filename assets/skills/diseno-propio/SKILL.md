@@ -54,6 +54,6 @@ estilo de "web hecha por IA". Todo sale de `DESIGN.md`; lo que no está ahí se 
 ## 4. Con otras skills de diseño
 
 Si el proyecto tiene `DESIGN.md`, manda `DESIGN.md`. No uses skills que elijan paletas,
-tipografías o plantillas por su cuenta (por ejemplo, `design-taste-frontend` reparte paletas
-al azar). Las de pulido y movimiento, como `emil-design-eng` o `apple-design`, sí encajan:
+tipografías o plantillas por su cuenta (las que reparten paletas al azar, por ejemplo).
+Las de pulido y movimiento, como `emil-design-eng` o `apple-design`, sí encajan:
 trabajan dentro del sistema.

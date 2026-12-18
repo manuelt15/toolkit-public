@@ -94,7 +94,10 @@ export function formatPlan(steps, { consent } = {}) {
   if (manual.length) {
     if (lines.length) lines.push("");
     lines.push("Pasos manuales (tk no los ejecutará)");
+    const avisados = new Set();
     for (const m of manual) {
+      // El aviso sale una vez por skill, aunque tenga paso de plugin y paso manual a la vez
+      if (m.aviso && !avisados.has(m.id)) { avisados.add(m.id); lines.push(`  ! aviso de ${m.id}: ${m.aviso}`); }
       lines.push(`  · paso manual: ${m.text}`);
       if (m.motivo) lines.push(`    motivo: ${m.motivo}`);
     }
