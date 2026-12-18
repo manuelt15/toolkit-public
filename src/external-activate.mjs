@@ -10,6 +10,7 @@
 // del resultado definitivo es toolkit.lock.json, que escribe el llamador.
 import {
   lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, mkdirSync, rmSync, renameSync, writeFileSync, symlinkSync, chmodSync, rmdirSync,
+  openSync, writeSync, closeSync, constants,
 } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { inventoryExternalDirV1, hashExternalDirV1, validateExternalEntry, ExternalIntegrityError } from "./external-integrity.mjs";
@@ -18,9 +19,25 @@ import { resolveInside } from "./project.mjs";
 const TX = ".agents/.tk-tx";
 const BACKUP = ".agents/.tk-backup";
 const CANON = ".agents/skills";
+// Dentro de la reserva `<id>.lock` (que crea tk con mkdir exclusivo, 0700): el diario y la copia de trabajo.
+const JOURNAL = "journal.json";
+const WORK = "new";
 
 class Unsafe extends Error {}
 const lst = (p) => { try { return lstatSync(p); } catch { return null; } };
+
+// Escritura exclusiva y sin seguir enlaces: falla si la ruta ya existe (también si es un enlace).
+function writeExclusive(path, data, mode = 0o600) {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), mode);
+  try { writeSync(fd, data); } finally { closeSync(fd); }
+}
+// Diario: temporal exclusivo dentro de la reserva propia y renombrado encima del diario.
+function putJournal(path, text) {
+  const tmpPath = `${path}.tmp`;
+  rmSync(tmpPath, { force: true });
+  writeExclusive(tmpPath, text);
+  renameSync(tmpPath, path);
+}
 
 const baseOf = (scope, cwd, home) => (scope === "global" ? home : cwd);
 
@@ -64,17 +81,26 @@ export function inspectDestination({ entry, cwd, home }) {
   }
 }
 
-/** Transacciones de activación que no llegaron a cerrarse (para doctor). */
+/** Transacciones de activación que no llegaron a cerrarse (para doctor). El diario vive DENTRO de la reserva
+ * (`<id>.lock/journal.json`, carpeta que creó tk): nunca se lee a través de un enlace ni se muestra una ruta ajena.
+ * @returns {Array<{ id: string, lock: string, journal: any, backup: string | null, problem?: string }>} */
 export function findIncompleteTransactions(base) {
   const dir = join(base, TX);
+  const problem = chainProblem(base, TX);
+  if (problem) return [{ id: "(desconocida)", lock: TX, journal: null, backup: null, problem }];
   if (!lst(dir)?.isDirectory()) return [];
-  const out = [];
+  const out = /** @type {any[]} */ ([]);
   for (const name of readdirSync(dir).sort()) {
     if (!name.endsWith(".lock")) continue;
     const id = name.slice(0, -".lock".length);
     let journal = null;
-    try { journal = JSON.parse(readFileSync(join(dir, `${id}.journal.json`), "utf8")); } catch { /* sin diario legible */ }
-    out.push({ id, lock: `${TX}/${name}`, journal, backup: journal?.backup ?? null });
+    if (lst(join(dir, name))?.isDirectory()) {
+      const jp = join(dir, name, JOURNAL);
+      const st = lst(jp);
+      if (st?.isFile() && st.size <= 64 * 1024) { try { journal = JSON.parse(readFileSync(jp, "utf8")); } catch { /* sin diario legible */ } }
+    }
+    const backup = typeof journal?.backup === "string" && /^\.agents\/\.tk-backup\/[A-Za-z0-9._-]+$/.test(journal.backup) ? journal.backup : null;
+    out.push({ id, lock: `${TX}/${name}`, journal, backup });
   }
   return out;
 }
@@ -92,7 +118,14 @@ export function precheckDestination({ entry, cwd, home, reinstall = false }) {
   if (!base) return { outcome: "conflict", state: "unsafe", code: "activation", reason: insp.reason };
   if (insp.state === "unsafe") return { outcome: "conflict", state: insp.state, code: "unsafe-destination", reason: `Conflicto: ${insp.reason}. No se activa nada.` };
   const lockRel = `${TX}/${entry.id}.lock`;
+  const txProblem = chainProblem(base, TX);
+  if (txProblem) return { outcome: "conflict", state: "unsafe", code: "unsafe-destination", reason: `Conflicto: ${txProblem}. No se activa nada.` };
   if (lst(join(base, lockRel))) return { outcome: "conflict", state: insp.state, code: "in-progress", reason: `Hay una transacción en curso o incompleta para ${entry.id} (${lockRel}): no se toca nada hasta resolverla (tk doctor la muestra).` };
+  // Residuos que tk no crea (un diario o una copia de trabajo sueltos, quizá un enlace que trae el repo): no se
+  // usan, no se siguen y no se borran; se pide a la persona que los revise.
+  for (const ajeno of [`${entry.id}.journal.json`, `${entry.id}.new`]) {
+    if (lst(join(base, TX, ajeno))) return { outcome: "conflict", state: insp.state, code: "foreign-residue", reason: `Conflicto: ${TX}/${ajeno} existe y no lo creó tk. No se usa ni se borra; revísalo y bórralo tú si no es tuyo.` };
+  }
   if (insp.state === "same") return { outcome: "reused", state: insp.state, reason: "La copia existente coincide con el contenido aprobado; no se sobrescribe." };
   if (insp.state === "different") {
     if (entry.scope === "global") return { outcome: "conflict", state: insp.state, code: "global-conflict", reason: `Conflicto: la copia global de ${entry.id} existe con contenido distinto o incompleto (${insp.reason}). tk no la sustituye ni con --reinstall: resuélvelo en la máquina.` };
@@ -140,11 +173,11 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
   const createdLinks = []; // { abs, target }
   const rel = (p) => relative(base, p);
   const dest = join(base, CANON, id);
-  const workDir = join(base, TX, `${id}.new`);
-  const journalPath = join(base, TX, `${id}.journal.json`);
+  const workDir = join(lockDir, WORK);
+  const journalPath = join(lockDir, JOURNAL);
   let backupAbs = null, destCreated = false, lockHeld = false, closed = false;
   const journal = { id, scope, dest: `${CANON}/${id}`, backup: null, startedAt: now().toISOString(), phase: "start" };
-  const writeJournal = (phase) => { journal.phase = phase; journal.backup = backupAbs ? rel(backupAbs) : null; F.writeFileSync(journalPath, JSON.stringify(journal, null, 2) + "\n"); };
+  const writeJournal = (phase) => { journal.phase = phase; journal.backup = backupAbs ? rel(backupAbs) : null; putJournal(journalPath, JSON.stringify(journal, null, 2) + "\n"); };
 
   const mkdirp = (dirAbs) => {
     const parts = relative(base, dirAbs).split("/").filter(Boolean);
@@ -175,7 +208,7 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
   const rollbackWith = (over) => {
     if (closed) return { restored: false, reason: "ya cerrada" };
     try { undo(over); closed = true; return { restored: true }; } catch (e) {
-      try { writeFileSync(journalPath, JSON.stringify({ ...journal, phase: `rollback-failed: ${e.message}` }, null, 2) + "\n"); } catch { /* sin diario */ }
+      try { putJournal(journalPath, JSON.stringify({ ...journal, phase: `rollback-failed: ${e.message}` }, null, 2) + "\n"); } catch { /* sin diario */ }
       return { restored: false, reason: `La reversión no pudo completarse (${e.message}); la reserva y el diario de ${TX}/ quedan como evidencia.` };
     }
   };
@@ -187,7 +220,7 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
   try {
     // 4. reservar el destino (mkdir es atómico: dos activaciones no pueden ganar a la vez)
     mkdirp(join(base, TX));
-    try { F.mkdirSync(lockDir); lockHeld = true; } catch (e) {
+    try { F.mkdirSync(lockDir, { mode: 0o700 }); lockHeld = true; } catch (e) {
       if (e.code === "EEXIST") return result("conflict", `Otra activación de ${id} está en curso (${lockRel}).`, { code: "in-progress" });
       throw e;
     }
@@ -200,7 +233,7 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
       F.mkdirSync(dirname(to), { recursive: true });
       const data = readFileSync(join(stagedDir, f.path));
       if (data.length !== f.size) throw new ExternalIntegrityError(`${f.path} cambió mientras se copiaba`, "hash-mismatch");
-      F.writeFileSync(to, data, { mode: f.exec ? 0o755 : 0o644 });
+      F.writeFileSync(to, data, { mode: f.exec ? 0o755 : 0o644, flag: "wx" });
       chmodSync(to, f.exec ? 0o755 : 0o644);
     }
     const copied = hashExternalDirV1(workDir);
@@ -254,9 +287,7 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
       commit: () => {
         if (closed) return;
         closed = true;
-        rmSync(workDir, { recursive: true, force: true });
-        rmSync(journalPath, { force: true });
-        rmSync(lockDir, { recursive: true, force: true });
+        rmSync(lockDir, { recursive: true, force: true }); // diario y copia de trabajo viven dentro de la reserva
         lockHeld = false;
         try { rmdirSync(join(base, TX)); } catch { /* hay otras reservas */ }
       },

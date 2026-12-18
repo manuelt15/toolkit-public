@@ -555,7 +555,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   for (const [donde, base] of [["proyecto", cwd], ["máquina", home]]) {
     if (!base) continue;
     for (const t of findIncompleteTransactions(base)) {
-      res.errors.push(`Activación interrumpida de ${t.id} (${donde}): ${t.lock}${t.journal?.phase ? `, fase ${t.journal.phase}` : ""}${t.backup ? `; la copia anterior está en ${t.backup}` : ""}. tk no certifica esa skill: revisa su carpeta y borra ${t.lock} cuando lo hayas resuelto`);
+      res.errors.push(`Activación interrumpida de ${t.id} (${donde}): ${t.lock}${t.problem ? ` (${t.problem})` : ""}${t.journal?.phase ? `, fase ${t.journal.phase}` : ""}${t.backup ? `; la copia anterior está en ${t.backup}` : ""}. tk no certifica esa skill: revisa su carpeta y borra ${t.lock} cuando lo hayas resuelto`);
     }
   }
   if (!hasTk) res.warnings.push("`tk` no está en el PATH: los hooks no darán el brief (instálalo globalmente)");
