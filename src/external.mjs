@@ -168,6 +168,14 @@ export function runApproved(steps, options = {}) {
       const result = { ...base, status: "verified", reason: act.reason, revision: act.revision, hash: act.hash, installedAt: act.installedAt, links: act.links, notes: act.notes, previous: act.previous };
       if (persist) {
         try { persist(result, step); } catch (e) {
+          if (Array.isArray(e?.incoherent) && e.incoherent.length) {
+            // No se pudo devolver el inventario a su estado: la skill no se toca y la reserva con su diario quedan de evidencia
+            act.retain(e.incoherent);
+            const reason = `No se pudo guardar el registro de ${entry.id}: ${e.message}. La skill queda como estaba y la reserva y el diario de .agents/.tk-tx/ se conservan como evidencia (tk doctor los muestra).`;
+            log(`✗ ${entry.id}: ${reason}`);
+            done("failed", reason, { code: "persist" });
+            continue;
+          }
           const back = act.rollback();
           const reason = `No se pudo guardar el registro de ${entry.id}: ${e.message}. ${back.restored ? "Se ha restaurado la copia anterior." : back.reason}`;
           log(`✗ ${entry.id}: ${reason}`);

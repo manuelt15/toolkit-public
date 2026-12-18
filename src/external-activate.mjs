@@ -106,7 +106,7 @@ export function findIncompleteTransactions(base) {
   return out;
 }
 
-const noop = { commit: () => {}, rollback: () => ({ restored: false, reason: "no había nada que revertir" }) };
+const noop = { commit: () => {}, rollback: () => ({ restored: false, reason: "no había nada que revertir" }), retain: () => ({ retained: false }) };
 
 /**
  * Decide qué se haría con el destino, sin escribir nada y sin tocar la red: reutilizar lo idéntico,
@@ -293,6 +293,13 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
         try { rmdirSync(join(base, TX)); } catch { /* hay otras reservas */ }
       },
       rollback: (over) => rollbackWith(over ?? {}),
+      // El inventario quedó incoherente y no se pudo restaurar: no se revierte nada (revertir borraría el diario); se anota en
+      // el diario qué ficheros son y la reserva queda como evidencia, que `tk doctor` muestra como activación interrumpida.
+      retain: (files) => {
+        if (closed) return { retained: false };
+        closed = true;
+        try { putJournal(journalPath, JSON.stringify({ ...journal, phase: `inventario incoherente: ${files.join(", ")}` }, null, 2) + "\n"); return { retained: true }; } catch { return { retained: true, journal: false }; }
+      },
     });
   } catch (e) {
     if (e instanceof ExternalIntegrityError) return fail(e.code === "hash-mismatch" ? "hash-mismatch" : "structure", `${e.code === "hash-mismatch" ? "Rechazo de integridad" : "Rechazo de estructura"}: ${sanitizeOutput(e.message, 600)}. Se conserva la copia anterior.`);

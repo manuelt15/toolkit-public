@@ -2,11 +2,11 @@
 // el plan antes de ejecutar nada, el valor de --install, la ejecución con informe y el inventario.
 // No lanza procesos por su cuenta: todo pasa por runApproved (src/external.mjs), que reconstruye los
 // argumentos desde el catálogo aprobado y exige consentimiento.
-import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENTS, consentAllows, runApproved, summarizeResults, exitCodeFor, knownAgents } from "./external.mjs";
 import { SKILLS_VERSION } from "./external-stage.mjs";
-import { readLockFile, writeLockAtomic, installedLockEntry, updateExternalPending, pendingInstallLine, resolveInside } from "./project.mjs";
+import { readLockFile, writeLockAtomic, writeAtomicExclusive, installedLockEntry, updateExternalPending, pendingInstallLine, resolveInside } from "./project.mjs";
 
 const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", "hermes-agent": "Hermes" };
 
@@ -201,6 +201,10 @@ export const upsertSkill = (lock, entry) => {
 const upsert = upsertSkill;
 
 // Texto de ficheros del proyecto antes de tocarlos (solo ficheros regulares dentro del proyecto) y su restauración.
+// El inventario son tres ficheros: el lock, pending.md y el bloque público de AGENTS.md. Los tres se escriben de forma
+// atómica (temporal exclusivo + rename), así que un fallo a medias deja el anterior; la restauración se comprueba leyendo
+// de vuelta, y lo que no se pueda devolver a su estado se devuelve en la lista (nunca se silencia).
+const INVENTARIO = ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"];
 function snapshotFiles(cwd, rels) {
   return rels.map((rel) => {
     try {
@@ -209,14 +213,20 @@ function snapshotFiles(cwd, rels) {
     } catch { return { rel, text: null }; }
   });
 }
+/** @returns {string[]} los ficheros que NO se pudieron dejar como estaban */
 function restoreFiles(cwd, snap) {
+  const fallos = [];
   for (const { rel, text } of snap) {
-    if (text === null) continue;
+    if (text === null) continue; // no era un fichero regular dentro del proyecto: lo que no se escribió no hay que devolverlo
     try {
       const p = resolveInside(cwd, rel);
-      if (readFileSync(p, "utf8") !== text) writeFileSync(p, text);
-    } catch { /* no se pudo tocar (enlace, ruta de fuera): lo que no se escribió no hay que devolverlo */ }
+      const leer = () => { try { return readFileSync(p, "utf8"); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT") return null; throw e; } };
+      if (leer() === text) continue;
+      writeAtomicExclusive(p, text);
+      if (leer() !== text) throw new Error("no coincide tras restaurar");
+    } catch { fallos.push(rel); }
   }
+  return fallos;
 }
 
 /**
@@ -231,17 +241,19 @@ export function installExternals({ steps, catalog, cwd, home, consent = "ninguno
   // de AGENTS.md) forma parte de la confirmación. Si cualquier paso falla se devuelve lo que se tocó a su estado
   // anterior y se relanza: runApproved revierte entonces la skill, sin dejarla activa con un inventario a medias.
   const persist = (result) => {
-    const snap = snapshotFiles(cwd, ["toolkit.lock.json", "memory/pending.md"]);
+    const snap = snapshotFiles(cwd, INVENTARIO);
     try {
       const lock = readLockFile(cwd);
       upsert(lock, installedLockEntry(catalog.skills[result.id], result, installer));
       writeLockAtomic(cwd, lock);
       updateExternalPending(cwd, { drop: [result.id] });
-      const warn = refreshAgents?.(lock); // el último: si falla, no ha escrito nada
+      const warn = refreshAgents?.(lock); // atómico: si falla, AGENTS.md sigue como estaba
       if (warn) log(`! ${warn}`);
     } catch (e) {
-      restoreFiles(cwd, snap);
-      throw e;
+      const incoherentes = restoreFiles(cwd, snap);
+      if (!incoherentes.length) throw e;
+      // Una restauración que falla no se silencia: se dice qué fichero quedó incoherente (runApproved conserva el diario)
+      throw Object.assign(new Error(`${e.message}. El inventario quedó incoherente: no se pudo restaurar ${incoherentes.join(", ")}`, { cause: e }), { incoherent: incoherentes });
     }
   };
   const results = runApproved(steps, { catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, persist: dryRun ? undefined : persist });

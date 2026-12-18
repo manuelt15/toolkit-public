@@ -2,7 +2,7 @@
 // `tk doctor` (lock contra disco; --fix repara lo local). Todo parte de toolkit.lock.json.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, symlinkSync, lstatSync, readlinkSync, rmSync, unlinkSync, realpathSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { agentsMd, hashDir, tryHashDir, resolveInside, hookCommand, writeLockAtomic, updateExternalPending } from "./project.mjs";
+import { agentsMd, hashDir, tryHashDir, resolveInside, hookCommand, writeLockAtomic, writeAtomicExclusive, updateExternalPending } from "./project.mjs";
 import { externalSteps, knownAgents, consentAllows } from "./external.mjs";
 import { isValidFingerprint, isFullSha, hashExternalDirV1, validateExternalEntry } from "./external-integrity.mjs";
 import { findIncompleteTransactions } from "./external-activate.mjs";
@@ -50,7 +50,7 @@ export function refreshAgentsPublic(cwd, lock, catalog, version) {
   if (!re.test(current)) return "AGENTS.md sin marcadores toolkit:public: no se toca";
   const fresh = agentsMd(configFromLock(lock), catalog, version).match(re)[0];
   if (fresh === current.match(re)[0]) return null;
-  writeFileSync(p, current.replace(re, fresh));
+  writeAtomicExclusive(p, current.replace(re, fresh)); // atómico: un fallo a medias deja el AGENTS.md anterior
   return null;
 }
 

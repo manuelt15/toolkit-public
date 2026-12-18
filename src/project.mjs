@@ -157,7 +157,7 @@ export function updateExternalPending(cwd, { drop = [], add = [] }) {
     ? (i >= 0 ? [...kept.slice(0, i + 1), ...nuevas, ...kept.slice(i + 1)] : [...kept, ...nuevas, ""]).join("\n")
     : kept.join("\n");
   if (after === before) return false;
-  writeFileSync(p, after);
+  writeAtomicExclusive(p, after);
   return true;
 }
 
