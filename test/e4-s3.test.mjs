@@ -34,6 +34,15 @@ test("S3: el envoltorio de git impone GIT_ALLOW_PROTOCOL=https y GIT_PROTOCOL_FR
   assert.equal(readFileSync(f.marca, "utf8"), "ALLOW=https\nFROMUSER=0\nARGS=clone x\n");
 });
 
+test("S3: el envoltorio también exporta la política cuando el llamador no trae ninguna de las dos variables", () => {
+  const f = gitFalso();
+  const bin = tmp("toolkit-e4-bin-");
+  stage.writeGitWrapper(bin, f.git);
+  const r = spawnSync(join(bin, "git"), ["fetch"], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(f.marca, "utf8"), "ALLOW=https\nFROMUSER=0\nARGS=fetch\n");
+});
+
 test("S3: el envoltorio es un fichero ejecutable propio (no un enlace al git del sistema) y la ruta del git real va entre comillas", () => {
   const f = gitFalso();
   const bin = tmp("toolkit-e4-bin-");
