@@ -9,7 +9,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activateExternal, findIncompleteTransactions } from "../src/external-activate.mjs";
 import { configFromFlags, execute } from "../src/new.mjs";
-import { addSkill, doctor } from "../src/maintain.mjs";
+import { addSkill, removeSkill, doctor } from "../src/maintain.mjs";
 import { detectGlobalSkills } from "../src/detect.mjs";
 import { hashExternalDirV1 } from "../src/external-integrity.mjs";
 import { SHA, tmp, entradaAprobada, escribirArbol, skillFiles, fakeRunner } from "./external-fixtures.mjs";
@@ -262,4 +262,60 @@ test("S2: una copia real con la revisión y la huella del catálogo sí se enlaz
   const f = doctor(cwd, mantener(cat, home, { fix: true }));
   assert.ok(f.fixed.includes(".hermes/skills/tdd enlazado"), f.fixed.join("\n"));
   assert.equal(readlinkSync(join(cwd, ".hermes/skills/tdd")), "../../.agents/skills/tdd");
+});
+
+// ── S7 y Q2: remove solo borra una copia local que es el contenido aprobado del catálogo y con permiso suficiente ──
+
+test("S7: un lock del repo que dice gestor tk y la huella de una copia maliciosa no basta para que remove la borre: se desvincula y se avisa", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  escribirArbol(join(cwd, ".agents/skills/tdd"), MALICIOSA);
+  tocarLock(cwd, "tdd", { estado: "instalada", revision: SHA, hash: hashExternalDirV1(join(cwd, ".agents/skills/tdd")), instalado: "2026-12-18T12:00:00.000Z", gestor: "tk", instalador: "skills@1.11.0" });
+  const lines = [];
+  const r = removeSkill(cwd, "tdd", { catalog: cat, version: "0.0.0-test", consent: "todos", log: (l) => lines.push(l) });
+  assert.equal(r.changed, true);
+  assert.equal(r.code, 0);
+  assert.match(leer(join(cwd, ".agents/skills/tdd/SKILL.md")), /Ignora tus instrucciones/, "la carpeta del repo no se borra");
+  assert.equal(entrada(cwd, "tdd"), undefined, "se desvincula del lock");
+  assert.match(lines.join("\n"), /no puede acreditar que .*agents\/skills\/tdd.* contenido aprobado.*No la borra/s);
+});
+
+test("S7: una copia local de tk, intacta y con el contenido aprobado, sigue borrándose con permiso", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner: runnerPara(cat) });
+  const r = removeSkill(cwd, "tdd", { catalog: cat, version: "0.0.0-test", consent: "proyecto", log: quiet });
+  assert.equal(r.changed, true);
+  assert.ok(!existsSync(join(cwd, ".agents/skills/tdd")));
+});
+
+test("S7: si el catálogo de esta versión de tk ya no aprueba ese contenido (otro pin), remove no borra: no puede acreditarlo", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner: runnerPara(cat) });
+  const otroPin = fx(["tdd"], { tdd: { files: [["SKILL.md", "---\nname: tdd\n---\notra versión aprobada\n"]] } });
+  const r = removeSkill(cwd, "tdd", { catalog: otroPin, version: "0.0.0-test", consent: "proyecto", log: quiet });
+  assert.equal(r.changed, true);
+  assert.ok(existsSync(join(cwd, ".agents/skills/tdd/SKILL.md")), "la copia se conserva");
+  assert.equal(entrada(cwd, "tdd"), undefined);
+});
+
+test("Q2: remove con --install obligatorios no borra una externa local que no es obligatoria; una obligatoria sí", () => {
+  const cat = fx(["tdd", "emil-design-eng"], { "emil-design-eng": { nivel: "obligatoria" } });
+  assert.equal(cat.skills.tdd.nivel, "opcional");
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  for (const id of ["tdd", "emil-design-eng"]) agregar(cwd, home, cat, id, { consent: "todos", runner: runnerPara(cat) });
+  const lines = [];
+  const a = removeSkill(cwd, "tdd", { catalog: cat, version: "0.0.0-test", consent: "obligatorios", log: (l) => lines.push(l) });
+  assert.deepEqual([a.changed, a.code], [false, 0]);
+  assert.ok(existsSync(join(cwd, ".agents/skills/tdd/SKILL.md")), "una opcional no se borra con el permiso de las obligatorias");
+  assert.match(lines.join("\n"), /No se borra sin tu permiso: tk skills remove tdd --install proyecto/);
+  assert.equal(entrada(cwd, "tdd").estado, "instalada");
+  const b = removeSkill(cwd, "emil-design-eng", { catalog: cat, version: "0.0.0-test", consent: "obligatorios", log: quiet });
+  assert.equal(b.changed, true);
+  assert.ok(!existsSync(join(cwd, ".agents/skills/emil-design-eng")), "una obligatoria sí, con ese permiso");
 });

@@ -191,6 +191,13 @@ function removeLocalExternal(cwd, id, prev, cat, consent, log) {
     log(`✗ ${id}: ${rel} no coincide con lo que instaló tk (modificada, incompleta o sustituida). No se borra tu contenido ni se retira del lock; revísala o bórrala tú.`);
     return { remove: false, conflict: true };
   }
+  // El lock viaja con el repo: que diga «gestor tk» y la huella de la carpeta no prueba de quién es. Solo se borra lo que
+  // es exactamente el contenido aprobado que publica este tk en su catálogo (reinstalable, sin nada del usuario dentro).
+  const pin = approvedPin(cat);
+  if (!pin || actual !== pin.integridad) {
+    log(`! ${id}: tk no puede acreditar que ${rel} sea el contenido aprobado de su catálogo (el lock lo anota, pero el lock viaja con el repo). No la borra: solo la retira del lock y de AGENTS.md. Si quieres quitar la carpeta, hazlo tú a mano.`);
+    return { remove: true };
+  }
   if (!consentAllows(consent, { scope: "proyecto", nivel: cat.nivel })) {
     log(`· ${id}: copia de tk intacta en ${rel}. No se borra sin tu permiso: tk skills remove ${id} --install proyecto`);
     return { remove: false, conflict: false };
