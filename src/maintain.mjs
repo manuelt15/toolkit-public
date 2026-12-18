@@ -221,6 +221,21 @@ function fullHashOf(dir) {
   try { return hashExternalDirV1(realpathSync(dir)); } catch { return null; }
 }
 
+// Ancestros de las copias locales (`.agents`, `.agents/skills`): cada uno que exista tiene que ser una carpeta real. Un enlace
+// ahí mueve toda la carpeta de skills fuera de la vista del repo y la huella se calcularía sobre contenido de otro sitio.
+// Devuelve el motivo o null. La propia carpeta de la skill la comprueba cada caso (un enlace en la raíz tiene su aviso propio).
+function ancestrosProblema(cwd) {
+  let cur = cwd;
+  for (const part of [".agents", "skills"]) {
+    cur = join(cur, part);
+    let st;
+    try { st = lstatSync(cur); } catch { return null; }
+    if (st.isSymbolicLink()) return `${cur.slice(cwd.length + 1)} es un enlace`;
+    if (!st.isDirectory()) return `${cur.slice(cwd.length + 1)} existe y no es una carpeta`;
+  }
+  return null;
+}
+
 // La copia de proyecto de una externa que el lock da por instalada: ¿es, sin enlaces de por medio, exactamente el
 // contenido que aprueba el catálogo de este tk (revisión e integridad)? El lock viaja con el repo: lo que anota no basta.
 function isApprovedLocalCopy(cwd, s, cat) {
@@ -237,9 +252,14 @@ function isApprovedLocalCopy(cwd, s, cat) {
 }
 
 // Una externa de proyecto que el lock da por instalada y cuya carpeta existe. Solo una huella completa se comprueba.
-function checkExternalCopy(res, s, cat, dir, full) {
+function checkExternalCopy(res, s, cat, dir, full, cwd) {
   if (!full) return; // sin huella completa ya se avisó arriba: no hay nada que verificar ni se da por buena
   const rel = `.agents/skills/${s.id}`;
+  const ancestro = ancestrosProblema(cwd);
+  if (ancestro) {
+    res.errors.push(`Skill ${s.id}: ${rel} no se comprueba: ${ancestro}; la integridad no se puede verificar (tk no lee ni calcula la huella de lo que hay detrás de un enlace)`);
+    return;
+  }
   let disk;
   try { disk = hashExternalDirV1(dir); } catch (e) {
     res.errors.push(`Skill ${s.id}: ${rel} no es una copia válida (${sanitizeOutput(e.message, 300)}); la integridad no se puede comprobar`);
@@ -273,6 +293,8 @@ function checkLocalBesideGlobal(res, cwd, root, s, cat) {
   let st;
   try { st = lstatSync(dir); } catch { return; }
   const aviso = (motivo) => res.warnings.push(`Skill ${s.id}: además de la copia global hay una copia local en ${rel} (el agente ve las dos) y ${motivo}`);
+  const ancestro = ancestrosProblema(cwd);
+  if (ancestro) return aviso(`no es verificable: ${ancestro}; tk no lee ni calcula la huella de lo que hay detrás de un enlace`);
   if (st.isSymbolicLink() || !st.isDirectory()) return aviso("no es una carpeta real; tk no la comprueba");
   if (cat.origen === "propia") {
     if (hashDir(dir) === hashDir(join(root, "assets/skills", s.id))) res.ok.push(`${s.id}: la copia local coincide con la que reparte tk`);
@@ -397,11 +419,11 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   // anota como global; solo vale si esa copia global existe de verdad en esta máquina.
   // Lo declarado se restaura antes de escribir el lock: doctor no reescribe el ámbito de nadie.
   const declarado = new Map();
-  const globalAceptada = []; // anotadas como global con copia global utilizable aunque el catálogo las tenga de proyecto
+  const globalAceptada = []; // anotadas como global con las que el agente puede ver también una copia local: las de ámbito global del catálogo y las de proyecto con copia global utilizable
   for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {
     const cat = catalog.skills[s.id].scope;
     if (s.scope === cat || (s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) {
-      if (s.scope !== cat) globalAceptada.push(s);
+      if (s.scope === "global") globalAceptada.push(s);
       continue;
     }
     res.warnings.push(`Skill ${s.id}: el lock la anota como ${JSON.stringify(String(s.scope))} y el catálogo la tiene de ${cat}; se comprueba como de ${cat}`);
@@ -433,6 +455,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         continue;
       }
       if (typeof s.hash !== "string" || !s.hash) res.warnings.push(`${s.id}: el lock no anota su huella; no verificable (no se puede saber si está intacta)`);
+      else if (ancestrosProblema(cwd)) res.warnings.push(`${s.id}: ${ancestrosProblema(cwd)}; no verificable (tk no calcula la huella de lo que hay detrás de un enlace)`);
       else {
         const visto = tryHashDir(dir);
         if (visto.motivo) res.warnings.push(`${s.id}: ${visto.motivo} en .agents/skills; no verificable (tk no calcula la huella de lo que hay detrás de un enlace)`);
@@ -444,7 +467,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
       const pin = approvedPin(catalog.skills[s.id]);
       res.errors.push(`Falta la skill ${s.id}, que el lock da por instalada${pin ? `. Reinstálala con tk: tk skills add ${s.id} --reinstall --install proyecto` : ". Esta versión de tk no tiene una revisión aprobada para ella: instálala a mano"}`);
     } else if (s.estado === "instalada") {
-      checkExternalCopy(res, s, catalog.skills[s.id], join(cwd, ".agents/skills", s.id), isValidFingerprint(s.hash));
+      checkExternalCopy(res, s, catalog.skills[s.id], join(cwd, ".agents/skills", s.id), isValidFingerprint(s.hash), cwd);
     } else if (s.estado === "pendiente") {
       const step = externalSteps(catalog, [{ id: s.id }], lock.agentes ?? []).find((x) => x.kind === "run");
       res.warnings.push(`Skill ${s.id} pendiente de instalar${step ? (step.pinned ? `: tk la instala con tu permiso: ${retryCommand(step)}` : ` a mano: ${step.text}`) : " a mano"}`);
