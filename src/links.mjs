@@ -101,8 +101,12 @@ export function inspectLinks({ scope, id, targets = [], base = null, newProject 
     const v = inspectLink(base, { rel: `.claude/skills/${id}`, target: `../../.agents/skills/${id}` }, claudeWanted);
     if (v.state === "visible") { claudeRes = { ...v, note: v.note || `.claude/skills/${id} ya apunta a .agents/skills/${id}: la skill es visible sin enlace compartido.` }; porSkill = true; }
   }
+  // `shared` dice la realidad: la carpeta de skills de Claude ES el enlace a la canónica (cualquier grafía equivalente), o
+  // tk la va a crear como tal (solo proyecto). Un alias a otra carpeta o una carpeta real con enlace por skill no lo son.
+  const carpeta = inspectLink(base, { rel: ".claude/skills", target: "../.agents/skills" }, false);
+  const shared = !porSkill && (carpeta.state === "visible" || (proyecto && claudeRes.state === "create"));
   return {
-    claude: { ...claudeRes, shared: proyecto && !porSkill, wanted: claudeWanted, rel: porSkill ? `.claude/skills/${id}` : claude.rel },
+    claude: { ...claudeRes, shared, wanted: claudeWanted, rel: porSkill ? `.claude/skills/${id}` : claude.rel },
     hermes: { ...inspectLink(base, hermes, hermesWanted), wanted: hermesWanted, rel: hermes.rel },
   };
 }

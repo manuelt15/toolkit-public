@@ -76,8 +76,7 @@ export function visibleAgents(step, { cwd = undefined, home = undefined, newProj
   const claudeEsDestino = v.claude.wanted && (step.agents ?? []).includes("claude-code");
   const nota = claudeEsDestino || global ? "" : ": también la verá aunque uses su plugin";
   if (v.claude.state === "visible" || v.claude.state === "create") {
-    const compartido = v.claude.shared || v.claude.via === "parent";
-    out.push({ agent: "claude-code", via: compartido ? `${comparte}${nota}` : `${pre}.claude/skills/${step.id}${nota}` });
+    out.push({ agent: "claude-code", via: v.claude.shared ? `${comparte}${nota}` : `${pre}.claude/skills/${step.id}${nota}` });
   }
   out.push({ agent: "codex", via: `${pre}.agents/skills` });
   if (v.hermes.state === "visible" || v.hermes.state === "create") out.push({ agent: "hermes-agent", via: `${pre}.hermes/skills/${step.id}` });

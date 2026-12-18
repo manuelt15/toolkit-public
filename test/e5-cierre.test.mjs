@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { writeAtomicExclusive, updateExternalPending, applyOps } from "../src/project.mjs";
 import { externalSteps } from "../src/external.mjs";
-import { installExternals } from "../src/external-cli.mjs";
+import { installExternals, visibleAgents } from "../src/external-cli.mjs";
 import { doctor } from "../src/maintain.mjs";
 import { sameLink, inspectLinks } from "../src/links.mjs";
 import { findIncompleteTransactions } from "../src/external-activate.mjs";
@@ -352,4 +352,36 @@ test("S11 informa visibilidad sin crear enlace Claude", () => {
   assert.equal(readlinkSync(join(skillsDir, id)), `../../.agents/skills/${id}`, "se tocó el enlace del usuario");
   assert.deepEqual(readdirSync(skillsDir), [id], "se crearon enlaces de Claude");
   assert.equal(lstatSync(skillsDir).isSymbolicLink(), false, "se sustituyó la carpeta de Claude");
+});
+
+test("S11 alias de .claude: el plan no anuncia enlace compartido inexistente", () => {
+  // .claude es un alias a otra carpeta del proyecto que trae el enlace por skill: el plan dice esa ruta, no un enlace compartido.
+  const id = "better-auth-best-practices";
+  const { cat, cwd, home } = proyecto(["tdd", id]);
+  rmSync(join(cwd, ".claude"), { recursive: true, force: true });
+  mkdirSync(join(cwd, ".agents/skills", id), { recursive: true });
+  mkdirSync(join(cwd, "otra/skills"), { recursive: true });
+  symlinkSync(`../../.agents/skills/${id}`, join(cwd, "otra/skills", id));
+  symlinkSync("otra", join(cwd, ".claude"));
+  const out = [];
+  agregar(cwd, home, cat, id, { consent: "proyecto", runner: runnerPara(cat), log: (l) => out.push(l) });
+  const texto = out.join("\n");
+  const veran = texto.split("\n").find((l) => /Los verán:/.test(l)) ?? "";
+  assert.match(veran, /Claude Code/, `el plan omite a Claude: ${veran}`);
+  assert.match(veran, new RegExp(`\\.claude/skills/${id}`), `no dice la ruta por skill: ${veran}`);
+  assert.doesNotMatch(texto, /enlace compartido/, `anuncia un enlace compartido inexistente: ${texto}`);
+});
+
+test("S11 alias de ~/.claude (global): el plan no anuncia enlace compartido inexistente", () => {
+  const id = "grill-me";
+  const home = tmp("toolkit-e5-home-");
+  mkdirSync(join(home, ".agents/skills", id), { recursive: true });
+  mkdirSync(join(home, "otra/skills"), { recursive: true });
+  symlinkSync(`../../.agents/skills/${id}`, join(home, "otra/skills", id));
+  symlinkSync("otra", join(home, ".claude"));
+  const v = visibleAgents({ scope: "global", id, agents: ["codex"] }, { home });
+  const claude = v.find((x) => x.agent === "claude-code");
+  assert.ok(claude, "el plan omite a Claude");
+  assert.match(claude.via, new RegExp(`~/\\.claude/skills/${id}`), claude.via);
+  assert.doesNotMatch(claude.via, /enlace compartido/, claude.via);
 });
