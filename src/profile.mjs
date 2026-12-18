@@ -7,7 +7,8 @@
 // Lo que aporta: un bloque <!-- toolkit:profile --> en AGENTS.md y nombres claros para las
 // identidades de git. El email nunca se escribe en el proyecto (ni en el lock).
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, isAbsolute } from "node:path";
+import { isInside } from "./project.mjs";
 
 /**
  * @param {{ home: string, flag?: string, env?: Record<string, string | undefined> }} opts
@@ -21,11 +22,17 @@ export function loadProfile({ home, flag = undefined, env = process.env }) {
   const real = realpathSync(path); // los ficheros del perfil son relativos a donde vive de verdad
   const p = JSON.parse(readFileSync(real, "utf8"));
   if (!p.nombre) throw new Error(`El perfil ${path} no tiene "nombre"`);
+  // agents_md es un fichero JUNTO al perfil: ni `../`, ni ruta absoluta, ni un enlace que lo saque
+  // de su carpeta. Se compara la ruta real, la que de verdad se va a leer.
+  const fuera = () => new Error(`El perfil ${path} apunta con agents_md a ${JSON.stringify(p.agents_md)}, fuera de la carpeta del perfil. Pon ahí un fichero junto al perfil.`);
+  if (p.agents_md && (typeof p.agents_md !== "string" || isAbsolute(p.agents_md))) throw fuera();
   const mdPath = p.agents_md ? join(dirname(real), p.agents_md) : null;
   if (mdPath && !existsSync(mdPath)) throw new Error(`El perfil apunta a ${p.agents_md}, que no existe`);
+  const mdReal = mdPath ? realpathSync(mdPath) : null;
+  if (mdReal && !isInside(dirname(real), mdReal)) throw fuera();
   return {
     nombre: p.nombre,
-    block: mdPath ? readFileSync(mdPath, "utf8").trim() : null,
+    block: mdReal ? readFileSync(mdReal, "utf8").trim() : null,
     identidades: p.identidades ?? [],
   };
 }

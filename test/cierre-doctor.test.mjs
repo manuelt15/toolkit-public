@@ -9,6 +9,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doctor } from "../src/maintain.mjs";
 import { hashDir } from "../src/project.mjs";
+import { loadProfile } from "../src/profile.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo", "catalog.json"), "utf8"));
@@ -129,4 +130,59 @@ test("18-006: un enlace a un ancestro (ciclo) termina en vez de colgarse", () =>
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^sha256-/);
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+// ── 18-007: agents_md no sale de la carpeta del perfil ───────────────────────
+
+// Carpeta de perfil con `agents_md` dado; `fuera.md` queda al lado, fuera de la carpeta del perfil.
+/**
+ * @param {string} agentsMd
+ * @param {(dir: string, base: string) => void} [prepara]
+ */
+function perfil(agentsMd, prepara = () => {}) {
+  const base = tmp(), dir = join(base, "perfil");
+  mkdirSync(dir);
+  writeFileSync(join(base, "fuera.md"), "SECRETO-AJENO\n");
+  writeFileSync(join(dir, "AGENTS.md"), "mis reglas\n");
+  prepara(dir, base);
+  writeFileSync(join(dir, "profile.json"), JSON.stringify({ nombre: "yo", agents_md: agentsMd }));
+  return { base, flag: join(dir, "profile.json") };
+}
+const cargar = (flag) => loadProfile({ home: tmp(), flag, env: {} });
+
+test("18-007: un agents_md con ../ que sale de la carpeta del perfil se rechaza", () => {
+  const { base, flag } = perfil("../fuera.md");
+  try {
+    assert.throws(() => cargar(flag), /fuera de la carpeta del perfil/);
+  } finally { rmSync(base, { recursive: true }); }
+});
+
+test("18-007: un agents_md con ruta absoluta se rechaza", () => {
+  const { base, flag } = perfil("placeholder");
+  try {
+    writeFileSync(flag, JSON.stringify({ nombre: "yo", agents_md: join(base, "fuera.md") }));
+    assert.throws(() => cargar(flag), /fuera de la carpeta del perfil/);
+  } finally { rmSync(base, { recursive: true }); }
+});
+
+test("18-007: un agents_md que es un enlace a un fichero de fuera se rechaza", () => {
+  const { base, flag } = perfil("enlace.md", (dir, b) => symlinkSync(join(b, "fuera.md"), join(dir, "enlace.md")));
+  try {
+    assert.throws(() => cargar(flag), /fuera de la carpeta del perfil/);
+  } finally { rmSync(base, { recursive: true }); }
+});
+
+test("18-007: un perfil normal sigue cargando, también con subcarpeta o enlace interno", () => {
+  /** @type {Array<[string, (dir: string) => void]>} */
+  const casos = [
+    ["AGENTS.md", () => {}],
+    ["reglas/AGENTS.md", (dir) => { mkdirSync(join(dir, "reglas")); writeFileSync(join(dir, "reglas/AGENTS.md"), "mis reglas\n"); }],
+    ["enlace.md", (dir) => symlinkSync("AGENTS.md", join(dir, "enlace.md"))],
+  ];
+  for (const [ruta, prepara] of casos) {
+    const { base, flag } = perfil(ruta, prepara);
+    try {
+      assert.equal(cargar(flag).block, "mis reglas", ruta);
+    } finally { rmSync(base, { recursive: true }); }
+  }
 });
