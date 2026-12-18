@@ -6,6 +6,8 @@ import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn, execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { crearRaiz, borrarRaiz, entornoTemporal } from "../scripts/con-temporal.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Los tests del propio arnés quedan fuera: si corren con un mutante aplicado, su comprobación
@@ -298,6 +300,23 @@ export const MUTANTES = [
   { id: "e5-8-ancestro-sin-ruta-completa", file: "src/links.mjs", desc: "un ancestro enlazado cuenta como visible por el texto del enlace y no por la ruta final",
     old: "      let igual = final !== null && final === esperado;",
     new: "      let igual = false;\n      try { igual = resolve(dirname(cur), readlinkSync(cur)) === resolve(base, CANON); } catch { /* roto */ }" },
+  // TP-1218-TMPTK: el temporal de cada ejecución es propio y se borra.
+  { id: "tmptk-envoltorio-no-borra", file: "scripts/con-temporal.mjs", desc: "el envoltorio deja la raíz de la ejecución en el temporal",
+    old: "      try { borrarRaiz(raiz); } catch (e) { return falla(e); }\n",
+    new: "      void raiz;\n" },
+  { id: "tmptk-envoltorio-solo-tmpdir", file: "scripts/con-temporal.mjs", desc: "el entorno solo fija TMPDIR y deja TMP/TEMP del sistema",
+    old: "{ ...env, TMPDIR: raiz, TMP: raiz, TEMP: raiz }", new: "{ ...env, TMPDIR: raiz }" },
+  { id: "tmptk-envoltorio-no-reenvia-senal", file: "scripts/con-temporal.mjs", desc: "la señal no llega al hijo y solo el SIGKILL de rescate lo para",
+    old: "        hijo?.kill(s);\n", new: "        void s;\n" },
+  { id: "tmptk-borrar-cualquier-ruta", file: "scripts/con-temporal.mjs", desc: "borrarRaiz borra cualquier ruta, no solo raíces tk-run-*",
+    old: "if (!raiz || !basename(raiz).startsWith(prefijo)) throw", new: "if (false) throw" },
+  { id: "tmptk-sin-devolver-permisos", file: "scripts/con-temporal.mjs", desc: "una carpeta cerrada por un test impide borrar la raíz",
+    old: "    devolverPermisos(raiz);\n", new: "" },
+  { id: "tmptk-arnes-sin-raiz-propia", file: "test/mutaciones.mjs", desc: "cada ejecución de la suite del arnés usa el temporal del sistema",
+    old: "    const hijo = spawn(process.execPath, [\"--test\", ...tests], { cwd: ROOT, env: entornoTemporal(raiz, env) });",
+    new: "    const hijo = spawn(process.execPath, [\"--test\", ...tests], { cwd: ROOT, env });" },
+  { id: "tmptk-arnes-no-borra-raiz", file: "test/mutaciones.mjs", desc: "el arnés deja la raíz de cada mutante sin borrar",
+    old: "hijoActual = null; rutaRaiz = null;\n      try { borrarRaiz(raiz); }", new: "hijoActual = null; rutaRaiz = null;\n      try { void raiz; }" },
 ];
 
 // ── Lectura del resultado de node --test ─────────────────────────────────────
@@ -347,20 +366,42 @@ const restaurar = () => { if (enCurso) writeFileSync(enCurso.path, enCurso.text)
 
 // `spawn` asíncrono (no spawnSync): el event loop sigue vivo y el handler de señal restaura
 // el fichero antes de salir, incluso si la señal llega mientras corre la suite.
-function runSuite() {
+// Cada ejecución de la suite tiene su raíz de temporal (TMPDIR/TMP/TEMP) y la borra al acabar:
+// un mutante deja cientos de carpetas `toolkit-*`/`tk-*` y son más de 100 mutantes.
+let hijoActual = null, rutaRaiz = null, terminando = false;
+export function runSuite({ tests = TESTS, base = tmpdir(), env = process.env } = {}) {
   return new Promise((listo) => {
-    const hijo = spawn(process.execPath, ["--test", ...TESTS], { cwd: ROOT });
+    const raiz = crearRaiz(base);
+    rutaRaiz = raiz;
+    const hijo = spawn(process.execPath, ["--test", ...tests], { cwd: ROOT, env: entornoTemporal(raiz, env) });
+    hijoActual = hijo;
     let stdout = "", stderr = "";
+    const acabar = (r) => {
+      hijoActual = null; rutaRaiz = null;
+      try { borrarRaiz(raiz); } catch (e) { r = { status: null, stdout, stderr: `${r.stderr}\nno se pudo borrar el temporal ${raiz}: ${e.message}` }; }
+      if (!terminando) listo(r);
+    };
     hijo.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
     hijo.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
-    hijo.on("error", (e) => listo({ status: null, stdout, stderr: `${stderr}${e.message}` }));
-    hijo.on("close", (status) => listo({ status, stdout, stderr }));
+    hijo.on("error", (e) => acabar({ status: null, stdout, stderr: `${stderr}${e.message}` }));
+    hijo.on("close", (status) => acabar({ status, stdout, stderr }));
   });
 }
 
+// Una señal restaura el fichero mutado, detiene la suite en curso, borra su raíz y sale.
+function cortar(codigo) {
+  terminando = true;
+  restaurar();
+  const salir = () => { if (rutaRaiz) { try { borrarRaiz(rutaRaiz); } catch { /* ya no está */ } } process.exit(codigo); };
+  if (!hijoActual) return salir();
+  hijoActual.once("close", salir);
+  hijoActual.kill("SIGTERM");
+  setTimeout(() => hijoActual?.kill("SIGKILL"), 5000).unref();
+}
+
 async function main() {
-  process.on("SIGINT", () => { restaurar(); process.exit(130); });
-  process.on("SIGTERM", () => { restaurar(); process.exit(143); });
+  process.on("SIGINT", () => cortar(130));
+  process.on("SIGTERM", () => cortar(143));
 
   const git = spawn("git", ["status", "--porcelain"], { cwd: ROOT });
   let sucio = "";

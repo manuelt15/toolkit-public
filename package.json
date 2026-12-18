@@ -34,10 +34,10 @@
   ],
   "scripts": {
     "build": "node scripts/build-catalog.mjs",
-    "test": "node --test test/*.test.mjs",
+    "test": "node scripts/con-temporal.mjs node --test test/*.test.mjs",
     "lint": "eslint .",
     "typecheck": "tsc",
-    "mutaciones": "node test/mutaciones.mjs",
+    "mutaciones": "node scripts/con-temporal.mjs node test/mutaciones.mjs",
     "audit": "scripts/audit.sh",
     "prepublishOnly": "npm test && scripts/audit.sh --pack"
   },
