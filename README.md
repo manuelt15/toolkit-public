@@ -4,7 +4,7 @@ Un comando para empezar un proyecto con agentes de IA (Claude Code, Codex, Herme
 pregunta qué vas a construir, propone módulos y skills explicando para qué sirve cada una,
 y deja el proyecto con un flujo de sesión (arranque y cierre) que cualquier agente sigue.
 
-**Estado:** 0.2. Puede cambiar entre versiones menores.
+**Estado:** 0.3. Puede cambiar entre versiones menores.
 
 **Web:** [toolkit-landing-delta.vercel.app](https://toolkit-landing-delta.vercel.app)
 
