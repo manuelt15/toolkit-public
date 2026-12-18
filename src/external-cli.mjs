@@ -9,8 +9,41 @@ import { SKILLS_VERSION } from "./external-stage.mjs";
 import { readLockFile, writeLockAtomic, installedLockEntry, updateExternalPending, pendingInstallLine, resolveInside } from "./project.mjs";
 
 const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", "hermes-agent": "Hermes" };
-const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
+// memory/pending.md lo lee el agente: ahí solo entran un código y un mensaje PROPIO de tk, nunca texto que viene del
+// instalador, del contenido recibido o del lock (salida de error, nombres de ficheros, rutas...). El detalle sale por consola.
+const MOTIVOS = {
+  "not-approved": "sin revisión aprobada en el catálogo de esta versión de tk",
+  "node-version": "la versión de Node no basta para el instalador fijado",
+  "installer-unavailable": "el instalador fijado no está disponible",
+  "installer-version": "el instalador incluido no es la versión fijada",
+  "git-unavailable": "no se encontró git",
+  timeout: "el instalador superó el tiempo máximo",
+  process: "el instalador falló",
+  "lock-missing": "el resultado del instalador no trae lo esperado",
+  "lock-invalid": "el resultado del instalador no trae lo esperado",
+  "lock-entry": "el resultado del instalador no trae lo esperado",
+  "source-mismatch": "el origen del resultado no es el aprobado",
+  "commit-mismatch": "la revisión del resultado no es la aprobada",
+  "path-mismatch": "la ruta del resultado no es la aprobada",
+  layout: "el resultado del instalador trae contenido inesperado",
+  structure: "el contenido recibido tiene una estructura no admitida",
+  "hash-mismatch": "la huella recibida no es la aprobada",
+  "unsafe-tmp": "la carpeta temporal no es segura",
+  internal: "error inesperado preparando la skill",
+  activation: "no se pudo activar la skill",
+  persist: "no se pudo guardar el inventario del proyecto",
+  "in-progress": "Conflicto: hay una activación en curso o interrumpida (tk doctor la muestra)",
+  "unsafe-destination": "Conflicto: el destino no es una carpeta real",
+  "foreign-residue": "Conflicto: hay un residuo ajeno en .agents/.tk-tx",
+  "local-conflict": "Conflicto: ya hay una copia local distinta",
+  "global-conflict": "Conflicto: ya existe una copia global distinta; resuélvelo en la máquina (tk no la sustituye)",
+};
+/** Motivo que se guarda en pending.md: un mensaje propio según el código del resultado, y el código. */
+export function persistedReason(r) {
+  const code = typeof r?.code === "string" && Object.hasOwn(MOTIVOS, r.code) ? r.code : "desconocido";
+  return `${Object.hasOwn(MOTIVOS, code) ? MOTIVOS[code] : "no se pudo completar"} [${code}]`;
+}
 /** Comando seguro de tk para reintentar una externa (el permiso lo da quien lo escribe). */
 export const retryCommand = (step) => `tk skills add ${step.id} --install ${step.scope === "global" ? "todos" : "proyecto"}`;
 
@@ -209,8 +242,8 @@ export function installExternals({ steps, catalog, cwd, home, consent = "ninguno
       if (prev?.estado === "instalada") return; // una reinstalación que no se hizo deja el registro anterior intacto
       if (!prev) { upsert(lock, pendienteEntry(cat)); changed = true; }
       if (r.status === "skipped") add.push(pendingInstallLine(step.id, step.pinned ? retryCommand(step) : step.text, step.pinned));
-      else if (r.status === "failed") add.push(`- Reintentar la skill \`${step.id}\`: ${oneLine(r.reason)} (\`${retryCommand(step)}\`)`);
-      else add.push(`- Revisar la skill \`${step.id}\`: ${oneLine(r.reason)}`);
+      else if (r.status === "failed") add.push(`- Reintentar la skill \`${step.id}\`: ${persistedReason(r)} (\`${retryCommand(step)}\`)`);
+      else add.push(`- Revisar la skill \`${step.id}\`: ${persistedReason(r)}`);
     });
     if (changed) writeLockAtomic(cwd, lock);
     updateExternalPending(cwd, { drop, add });

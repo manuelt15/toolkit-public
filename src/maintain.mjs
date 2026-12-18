@@ -6,6 +6,7 @@ import { agentsMd, hashDir, resolveInside, hookCommand, writeLockAtomic, updateE
 import { externalSteps, knownAgents, consentAllows } from "./external.mjs";
 import { isValidFingerprint, isFullSha, hashExternalDirV1, validateExternalEntry } from "./external-integrity.mjs";
 import { findIncompleteTransactions } from "./external-activate.mjs";
+import { sanitizeOutput } from "./external-stage.mjs";
 import { formatPlan, installExternals, pendienteEntry, retryCommand, noAgentsNote } from "./external-cli.mjs";
 import { hasUsableCopy } from "./detect.mjs";
 
@@ -241,7 +242,7 @@ function checkExternalCopy(res, s, cat, dir, full) {
   const rel = `.agents/skills/${s.id}`;
   let disk;
   try { disk = hashExternalDirV1(dir); } catch (e) {
-    res.errors.push(`Skill ${s.id}: ${rel} no es una copia válida (${e.message}); la integridad no se puede comprobar`);
+    res.errors.push(`Skill ${s.id}: ${rel} no es una copia válida (${sanitizeOutput(e.message, 300)}); la integridad no se puede comprobar`);
     return;
   }
   if (disk !== s.hash) {
@@ -613,7 +614,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   for (const [donde, base] of [["proyecto", cwd], ["máquina", home]]) {
     if (!base) continue;
     for (const t of findIncompleteTransactions(base)) {
-      res.errors.push(`Activación interrumpida de ${t.id} (${donde}): ${t.lock}${t.problem ? ` (${t.problem})` : ""}${t.journal?.phase ? `, fase ${t.journal.phase}` : ""}${t.backup ? `; la copia anterior está en ${t.backup}` : ""}. tk no certifica esa skill: revisa su carpeta y borra ${t.lock} cuando lo hayas resuelto`);
+      res.errors.push(`Activación interrumpida de ${t.id} (${donde}): ${t.lock}${t.problem ? ` (${t.problem})` : ""}${t.journal?.phase ? `, fase ${sanitizeOutput(t.journal.phase, 200)}` : ""}${t.backup ? `; la copia anterior está en ${t.backup}` : ""}. tk no certifica esa skill: revisa su carpeta y borra ${t.lock} cuando lo hayas resuelto`);
     }
   }
   if (!hasTk) res.warnings.push("`tk` no está en el PATH: los hooks no darán el brief (instálalo globalmente)");

@@ -118,10 +118,14 @@ const ESC = String.fromCharCode(27), BEL = String.fromCharCode(7);
 const RE_OSC = new RegExp(`${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)`, "g");
 const RE_CSI = new RegExp(`${ESC}\\[[0-?]*[ -/]*[@-~]`, "g");
 const RE_ESC = new RegExp(`${ESC}[@-Z\\\\-_]`, "g");
-// Salida de un tercero: sin secuencias de escape ni controles de terminal, y acotada.
+// Todo lo que no se ve o cambia cómo se ve: controles C0 y C1, formato (bidi, anchura cero, BOM, etiquetas Unicode),
+// separadores de línea y de párrafo Unicode, uso privado y sustitutos sueltos. Quedan el salto de línea y el tabulador.
+const RE_INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cs}]/gu;
+// Texto de un tercero (su salida, los nombres de ficheros de su contenido, valores de su lock): sin secuencias de
+// escape ni caracteres de control o invisibles de ningún tipo Unicode, y acotado.
 export function sanitizeOutput(text, max = 2000) {
-  let s = String(text ?? "").replace(RE_OSC, "").replace(RE_CSI, "").replace(RE_ESC, "");
-  s = [...s].filter((ch) => { const c = ch.codePointAt(0); return c === 10 || c === 9 || (c >= 0x20 && c !== 0x7f); }).join("");
+  const s = String(text ?? "").replace(RE_OSC, "").replace(RE_CSI, "").replace(RE_ESC, "")
+    .replace(RE_INVISIBLE, (ch) => (ch === "\n" || ch === "\t" ? ch : ""));
   return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
@@ -248,7 +252,7 @@ export function prepareExternal(entry, { runner = defaultRunner, tmpBase = tmpdi
   } catch (e) {
     cleanup();
     if (e?.code === "TK_TEST_GUARD") throw e;
-    if (e instanceof StageError || e instanceof ExternalIntegrityError) return fail(e.code, e.message);
+    if (e instanceof StageError || e instanceof ExternalIntegrityError) return fail(e.code, sanitizeOutput(e.message, 600)); // lleva nombres del contenido de un tercero
     return fail("internal", `Error inesperado preparando la skill: ${sanitizeOutput(e?.message, 200)}`);
   }
 }

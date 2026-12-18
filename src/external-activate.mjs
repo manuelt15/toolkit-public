@@ -15,6 +15,7 @@ import {
 import { join, dirname, relative } from "node:path";
 import { inventoryExternalDirV1, hashExternalDirV1, validateExternalEntry, ExternalIntegrityError } from "./external-integrity.mjs";
 import { resolveInside } from "./project.mjs";
+import { sanitizeOutput } from "./external-stage.mjs";
 
 const TX = ".agents/.tk-tx";
 const BACKUP = ".agents/.tk-backup";
@@ -163,7 +164,7 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
   // 2. el contenido preparado se vuelve a comprobar: no se fía de lo verificado antes
   let inv;
   try { inv = inventoryExternalDirV1(stagedDir); } catch (e) {
-    if (e instanceof ExternalIntegrityError) return result("failed", `Rechazo de estructura: ${e.message}. No se ha activado contenido nuevo.`, { code: "structure" });
+    if (e instanceof ExternalIntegrityError) return result("failed", `Rechazo de estructura: ${sanitizeOutput(e.message, 600)}. No se ha activado contenido nuevo.`, { code: "structure" });
     throw e;
   }
   if (inv.hash !== entry.integridad) return result("failed", `La huella del contenido preparado (${inv.hash}) ya no coincide con la aprobada (${entry.integridad}): se descarta. No se ha activado contenido nuevo.`, { code: "hash-mismatch" });
@@ -294,9 +295,9 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
       rollback: (over) => rollbackWith(over ?? {}),
     });
   } catch (e) {
-    if (e instanceof ExternalIntegrityError) return fail(e.code === "hash-mismatch" ? "hash-mismatch" : "structure", `${e.code === "hash-mismatch" ? "Rechazo de integridad" : "Rechazo de estructura"}: ${e.message}. Se conserva la copia anterior.`);
-    if (e instanceof Unsafe) return fail("unsafe-destination", `Conflicto: ${e.message}.`);
-    return fail("activation", `No se pudo activar ${id}: ${e.message}. Se conserva la copia anterior.`);
+    if (e instanceof ExternalIntegrityError) return fail(e.code === "hash-mismatch" ? "hash-mismatch" : "structure", `${e.code === "hash-mismatch" ? "Rechazo de integridad" : "Rechazo de estructura"}: ${sanitizeOutput(e.message, 600)}. Se conserva la copia anterior.`);
+    if (e instanceof Unsafe) return fail("unsafe-destination", `Conflicto: ${sanitizeOutput(e.message, 300)}.`);
+    return fail("activation", `No se pudo activar ${id}: ${sanitizeOutput(e.message, 300)}. Se conserva la copia anterior.`);
   }
 }
 
