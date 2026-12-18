@@ -2,7 +2,7 @@
 // (con backup de lo que ya exista). Así el dry-run y los tests ven exactamente lo mismo.
 import { createHash } from "node:crypto";
 import {
-  existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync, statSync,
+  existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync,
   renameSync, symlinkSync, readlinkSync, lstatSync, appendFileSync, realpathSync,
 } from "node:fs";
 import { join, dirname, basename, extname, relative, sep } from "node:path";
@@ -16,13 +16,18 @@ export const GITIGNORE = [".env*", "!.env.example", "node_modules/", ".DS_Store"
 const shq = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 export const hookCommand = (tkBin) => `[ -x ${shq(tkBin)} ] && ${shq(tkBin)} start || true`;
 
-// Hash estable de una carpeta: ruta relativa + contenido de cada fichero, en orden
+// Hash estable de una carpeta: ruta relativa + contenido de cada fichero, en orden.
+// Los enlaces de dentro NO se siguen (un enlace a fuera metería ficheros ajenos en la huella y
+// uno a un ancestro no terminaría): cuentan por su destino escrito, como un fichero más. Sin
+// enlaces el formato es el de siempre, para que las huellas de los locks existentes sigan casando.
 export function hashDir(dir) {
   const h = createHash("sha256");
   const walk = (d) => {
     for (const name of readdirSync(d).sort()) {
       const p = join(d, name);
-      if (statSync(p).isDirectory()) walk(p);
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) h.update(relative(dir, p)).update("\0").update("symlink:" + readlinkSync(p)).update("\0");
+      else if (st.isDirectory()) walk(p);
       else h.update(relative(dir, p)).update("\0").update(readFileSync(p)).update("\0");
     }
   };
