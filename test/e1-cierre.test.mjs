@@ -627,6 +627,22 @@ test("S11: el plan del wizard (showPlan) incluye quién verá cada copia", () =>
   assert.match(escrito.join(""), /Los verán: Claude Code/);
 });
 
+// ── Q4 (E1): la propia carpeta de transacciones como enlace a otro sitio ────────────────────────────────────
+
+test("S1: si .agents/.tk-tx es un enlace a otra carpeta (también dentro del proyecto), no se lee su contenido: se muestra el problema y nada más", () => {
+  const cwd = tmp("toolkit-e1-cwd-");
+  const fuera = join(cwd, "otro-sitio");
+  mkdirSync(join(fuera, "x.lock"), { recursive: true });
+  writeFileSync(join(fuera, "x.lock/journal.json"), JSON.stringify({ id: "x", phase: "swapping", backup: ".agents/.tk-backup/ajeno" }));
+  mkdirSync(join(cwd, ".agents"));
+  symlinkSync(fuera, join(cwd, ".agents/.tk-tx"));
+  const t = findIncompleteTransactions(cwd);
+  assert.equal(t.length, 1);
+  assert.equal(t[0].journal, null, "el diario del otro sitio no se lee");
+  assert.equal(t[0].backup, null);
+  assert.match(t[0].problem ?? "", /\.agents\/\.tk-tx es un enlace/);
+});
+
 // ── Q1: el valor inicial de la pregunta de permiso es «ninguno» y nunca se ofrece instalar por omisión ────────
 
 test("Q1: askConsent con skills autorizables pregunta con «ninguno» como valor inicial y devuelve lo que se elige", async () => {
