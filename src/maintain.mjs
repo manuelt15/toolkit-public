@@ -105,7 +105,7 @@ export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, h
   if (s.origen === "externa") {
     const steps = externalSteps(catalog, [{ id }], lock.agentes ?? []);
     // El plan (avisos, origen, revisión y comando exacto) sale antes de cualquier ejecución
-    const plan = formatPlan(steps, { consent });
+    const plan = formatPlan(steps, { consent, visibility: { cwd, home } });
     const sinAgentes = noAgentsNote(catalog, [{ id }], lock.agentes ?? []);
     if (sinAgentes) plan.push(sinAgentes);
     if (plan.length) log(plan.join("\n"));

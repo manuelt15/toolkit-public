@@ -2,7 +2,7 @@
 // el plan antes de ejecutar nada, el valor de --install, la ejecución con informe y el inventario.
 // No lanza procesos por su cuenta: todo pasa por runApproved (src/external.mjs), que reconstruye los
 // argumentos desde el catálogo aprobado y exige consentimiento.
-import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENTS, consentAllows, runApproved, summarizeResults, exitCodeFor, knownAgents } from "./external.mjs";
 import { SKILLS_VERSION } from "./external-stage.mjs";
@@ -57,6 +57,36 @@ export function parseInstall(value) {
   return { ok: false, consent: "ninguno", explicit: false, message: `--install: ${CONSENTS.join(" | ")} (recibido ${JSON.stringify(value)})` };
 }
 
+const isLinkTo = (p, target) => { try { return lstatSync(p).isSymbolicLink() && readlinkSync(p) === target; } catch { return false; } };
+const lstatOrNull = (p) => { try { return lstatSync(p); } catch { return null; } };
+
+/**
+ * Qué agentes verán DE VERDAD la copia de una externa, para enseñarlo antes del consentimiento. La carpeta canónica
+ * (.agents/skills) la lee Codex; Claude Code la ve por el enlace compartido `.claude/skills -> ../.agents/skills`
+ * (el que crea `tk new` siempre, y el que activa crea si no existe) aunque use su plugin; Hermes, por su enlace.
+ * @param {any} step  paso `run` del plan (scope, id, agents = agentes a los que tk enlaza)
+ * @param {{ cwd?: string, home?: string, newProject?: boolean }} [ctx]  newProject: `tk new` va a crear .claude/skills
+ * @returns {Array<{ agent: string, via: string }>}
+ */
+export function visibleAgents(step, { cwd = undefined, home = undefined, newProject = false } = {}) {
+  const targets = step.agents ?? [];
+  const global = step.scope === "global";
+  const base = global ? home : cwd;
+  const pre = global ? "~/" : "";
+  const out = [];
+  const comparte = `${pre}.claude/skills, enlace compartido con ${pre}.agents/skills`;
+  const claudeEsDestino = targets.includes("claude-code");
+  const nota = claudeEsDestino || global ? "" : ": también la verá aunque uses su plugin";
+  const claudeDir = base ? join(base, ".claude/skills") : null;
+  const compartido = claudeDir ? isLinkTo(claudeDir, "../.agents/skills") : false;
+  if (compartido || (!global && newProject)) out.push({ agent: "claude-code", via: `${comparte}${nota}` });
+  else if (claudeEsDestino && global) out.push({ agent: "claude-code", via: `~/.claude/skills/${step.id}` });
+  else if (claudeEsDestino && !global && claudeDir && !lstatOrNull(claudeDir)) out.push({ agent: "claude-code", via: comparte });
+  out.push({ agent: "codex", via: `${pre}.agents/skills` });
+  if (targets.includes("hermes-agent")) out.push({ agent: "hermes-agent", via: `${pre}.hermes/skills/${step.id}` });
+  return out;
+}
+
 /** Una línea para decir con qué permiso se actúa: sale siempre, también cuando es "ninguno". */
 export const describeConsent = (p) => (p.consent === "ninguno"
   ? `Instalaciones de terceros: ninguna autorizada${p.explicit ? "" : " (sin --install; --yes no concede permiso de instalar)"}`
@@ -86,10 +116,10 @@ export function consentChoices(steps) {
  * El plan: lo que tk va a ejecutar (o no) con origen, revisión, huella, destino y comando exacto.
  * Los avisos del catálogo salen antes del comando. Solo texto: no escribe ni ejecuta nada.
  * @param {any[]} steps  resultado de externalSteps
- * @param {{ consent?: string }} [o]  con `consent`, cada skill dice si ese valor la autoriza
+ * @param {{ consent?: string, visibility?: { cwd?: string, home?: string, newProject?: boolean } }} [o]  con `consent`, cada skill dice si ese valor la autoriza; con `visibility`, quién verá cada copia
  * @returns {string[]}
  */
-export function formatPlan(steps, { consent } = {}) {
+export function formatPlan(steps, { consent, visibility } = {}) {
   const lines = [];
   const auto = steps.filter((s) => s.kind === "run" && s.pinned);
   const sinFijar = steps.filter((s) => s.kind === "run" && !s.pinned);
@@ -110,6 +140,7 @@ export function formatPlan(steps, { consent } = {}) {
       lines.push(`    Destino: ${s.scope === "global" ? "~/.agents/skills/" : ".agents/skills/"}${s.id}`);
       if (s.scope === "global") lines.push("    Esta instalación quedará en tu máquina y podrán verla otros proyectos.");
       lines.push(`    Agentes: ${s.agents.map((a) => AGENT_NAMES[a] ?? a).join(", ") || "ninguno detectado (queda solo la copia canónica)"}`);
+      lines.push(`    Los verán: ${visibleAgents(s, visibility).map((v) => `${AGENT_NAMES[v.agent] ?? v.agent} (${v.via})`).join(", ")}`);
       if (s.aviso) lines.push(`  ! aviso de ${s.id}: ${s.aviso}`);
       if (consent !== undefined) lines.push(`    Autorización: ${consentAllows(consent, s) ? `sí, con --install ${consent}` : `no (--install ${consent}); no se ejecutará`}`);
       lines.push("    Ejecutará en una carpeta temporal:");

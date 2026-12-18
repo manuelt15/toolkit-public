@@ -10,6 +10,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activateExternal, findIncompleteTransactions } from "../src/external-activate.mjs";
 import { stageExternal, sanitizeOutput } from "../src/external-stage.mjs";
+import { externalSteps } from "../src/external.mjs";
+import { formatPlan } from "../src/external-cli.mjs";
+import { showPlan } from "../src/wizard.mjs";
 import { configFromFlags, execute } from "../src/new.mjs";
 import { addSkill, removeSkill, doctor } from "../src/maintain.mjs";
 import { detectGlobalSkills } from "../src/detect.mjs";
@@ -544,4 +547,82 @@ test("S10: doctor no enseña la fase de un diario con caracteres de control o in
   const e = r.errors.find((x) => /Activación interrumpida de tdd/.test(x));
   assert.ok(e, r.errors.join("\n"));
   assert.ok(sinInvisibles(e), JSON.stringify(e));
+});
+
+// ── S11: el plan dice, antes del consentimiento, qué agentes verán de verdad cada copia ──────────────────────
+
+const conPlugin = () => { const c = fx(["tdd"]); c.skills.tdd.plugin_claude = "tdd@marketplace"; return c; };
+const planDe = (cat, ids, agents, opts = undefined) => formatPlan(externalSteps(cat, ids.map((id) => ({ id })), agents), opts).join("\n");
+
+test("S11: una externa de proyecto lista, antes de pedir permiso, a Claude por el enlace compartido (también si usas su plugin), a Codex y a Hermes", () => {
+  const cat = fx(["tdd"]);
+  const t = planDe(cat, ["tdd"], AGENTES, { visibility: { newProject: true } });
+  assert.match(t, /Los verán: Claude Code \(\.claude\/skills, enlace compartido con \.agents\/skills\), Codex \(\.agents\/skills\), Hermes \(\.hermes\/skills\/tdd\)/);
+});
+
+test("S11: con el plugin de Claude el plan avisa de que Claude la verá igualmente por el enlace compartido", () => {
+  const t = planDe(conPlugin(), ["tdd"], ["claude-code", "codex"], { visibility: { newProject: true } });
+  assert.match(t, /Agentes: Codex\n/, "tk no la enlaza para Claude: eso lo cubre el plugin");
+  assert.match(t, /Los verán: Claude Code \(\.claude\/skills, enlace compartido con \.agents\/skills: también la verá aunque uses su plugin\), Codex/);
+});
+
+test("S11: en un proyecto que ya existe, Claude solo figura si .claude/skills ya es el enlace compartido (o si tk lo va a crear)", () => {
+  const cat = conPlugin();
+  const sinEnlace = tmp("toolkit-e1-cwd-");
+  assert.doesNotMatch(planDe(cat, ["tdd"], ["claude-code", "codex"], { visibility: { cwd: sinEnlace } }), /Los verán:.*Claude Code/);
+  const conEnlace = tmp("toolkit-e1-cwd-");
+  mkdirSync(join(conEnlace, ".claude"));
+  symlinkSync("../.agents/skills", join(conEnlace, ".claude/skills"));
+  assert.match(planDe(cat, ["tdd"], ["claude-code", "codex"], { visibility: { cwd: conEnlace } }), /Los verán: Claude Code \(.*aunque uses su plugin\), Codex/);
+  const otroEnlace = tmp("toolkit-e1-cwd-"); // un .claude/skills que no es el enlace compartido: Claude no la verá por ahí
+  mkdirSync(join(otroEnlace, ".claude/skills"), { recursive: true });
+  assert.doesNotMatch(planDe(cat, ["tdd"], ["claude-code", "codex"], { visibility: { cwd: otroEnlace } }), /Los verán:.*Claude Code/);
+  assert.match(planDe(fx(["tdd"]), ["tdd"], ["claude-code"], { visibility: { cwd: sinEnlace } }), /Los verán: Claude Code \(\.claude\/skills, enlace compartido con \.agents\/skills\), Codex/, "si Claude es destino y no hay .claude/skills, tk crea el enlace");
+  assert.doesNotMatch(planDe(fx(["tdd"]), ["tdd"], ["claude-code"], { visibility: { cwd: otroEnlace } }), /Los verán:.*Claude Code/, "si .claude/skills es otra cosa, tk no la toca y Claude no la verá por ahí");
+});
+
+test("S11: una global lista a Claude solo si tk crea ~/.claude/skills/<id> o ~/.claude/skills ya es el enlace a ~/.agents/skills", () => {
+  const cat = fx(["grill-me"]);
+  const home = tmp("toolkit-e1-home-");
+  const t1 = planDe(cat, ["grill-me"], ["codex", "hermes-agent"], { visibility: { home } });
+  assert.match(t1, /Los verán: Codex \(~\/\.agents\/skills\), Hermes \(~\/\.hermes\/skills\/grill-me\)/);
+  assert.doesNotMatch(t1, /Los verán:.*Claude/);
+  assert.match(planDe(cat, ["grill-me"], ["claude-code"], { visibility: { home } }), /Los verán: Claude Code \(~\/\.claude\/skills\/grill-me\), Codex/);
+  mkdirSync(join(home, ".claude"));
+  symlinkSync("../.agents/skills", join(home, ".claude/skills"));
+  assert.match(planDe(cat, ["grill-me"], ["codex"], { visibility: { home } }), /Los verán: Claude Code \(~\/\.claude\/skills, enlace compartido con ~\/\.agents\/skills\), Codex/);
+});
+
+test("S11: tk new enseña quién verá cada copia en el plan, antes de que el runner reciba nada", () => {
+  const cat = fx(["tdd"]);
+  const lines = [];
+  let visto = /** @type {string | null} */ (null);
+  const runner0 = runnerPara(cat);
+  const runner = (spec) => { visto ??= lines.join("\n"); return runner0(spec); };
+  montarProyecto(tmp("toolkit-e1-cwd-"), cat, { home: tmp("toolkit-e1-home-"), consent: "proyecto", runner, log: (l) => lines.push(l) });
+  assert.ok(visto);
+  assert.match(visto, /Los verán: Claude Code \(\.claude\/skills, enlace compartido con \.agents\/skills\)/);
+});
+
+test("S11: tk skills add también lo enseña, mirando el .claude/skills real del proyecto", () => {
+  const { cat, cwd, home } = proyectoPendiente();
+  const lines = [];
+  agregar(cwd, home, cat, "tdd", { consent: "ninguno", log: (l) => lines.push(l) });
+  assert.match(lines.join("\n"), /Los verán: Claude Code \(\.claude\/skills, enlace compartido con \.agents\/skills\), Codex/, "el proyecto montado por tk trae el enlace");
+  rmSync(join(cwd, ".claude/skills"));
+  mkdirSync(join(cwd, ".claude/skills")); // otra cosa que el enlace compartido: tk no la toca y Claude no la verá por ahí
+  const otras = [];
+  agregar(cwd, home, cat, "tdd", { consent: "ninguno", log: (l) => otras.push(l) });
+  assert.doesNotMatch(otras.join("\n"), /Los verán:.*Claude Code/);
+  assert.match(otras.join("\n"), /Los verán: Codex \(\.agents\/skills\), Hermes/);
+});
+
+test("S11: el plan del wizard (showPlan) incluye quién verá cada copia", () => {
+  const cat = fx(["tdd"]);
+  const steps = externalSteps(cat, [{ id: "tdd" }], AGENTES);
+  const escrito = [];
+  const w = process.stdout.write;
+  process.stdout.write = /** @type {any} */ ((c) => { escrito.push(String(c)); return true; });
+  try { showPlan(steps, undefined, { cwd: tmp("toolkit-e1-cwd-"), home: tmp("toolkit-e1-home-") }); } finally { process.stdout.write = w; }
+  assert.match(escrito.join(""), /Los verán: Claude Code/);
 });
