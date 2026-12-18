@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { configFromFlags } from "../src/new.mjs";
 import { buildOps, applyOps } from "../src/project.mjs";
+import { checkDesignFile } from "../src/design.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo", "catalog.json"), "utf8"));
@@ -57,13 +58,63 @@ test("--design con un enlace simbólico falla antes de escribir nada", () => {
   assert.deepEqual(readdirSync(cwd), ["enlace.md"]);
 });
 
-test("--design con un fichero regular fuera del proyecto se rechaza sin escribir", () => {
+test("--design con un .md regular fuera del proyecto se acepta, se copia y se enseña su ruta real", () => {
   const cwd = tmp(), home = tmp(), fuera = tmp();
   writeFileSync(join(fuera, "ajeno.md"), "CONTENIDO AJENO");
   const r = cli(["--preset", "landing", "--modules", "diseno", "--design", join(fuera, "ajeno.md"), "--yes"], cwd, home);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(cwd, "DESIGN.md"), "utf8"), "CONTENIDO AJENO");
+  assert.ok(r.stdout.includes(join(fuera, "ajeno.md")), `la salida no enseña la ruta real: ${r.stdout}`);
+});
+
+test("--design enseña la ruta real, no la del enlace por el que se llega a ella", () => {
+  const cwd = tmp(), home = tmp(), fuera = tmp(), otro = tmp();
+  writeFileSync(join(fuera, "real.md"), "X");
+  symlinkSync(fuera, join(otro, "atajo"));
+  const r = cli(["--preset", "landing", "--modules", "diseno", "--design", join(otro, "atajo", "real.md"), "--yes"], cwd, home);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(join(fuera, "real.md")), r.stdout);
+});
+
+test("--design con extensión distinta de .md se rechaza sin escribir, dentro y fuera del proyecto", () => {
+  const cwd = tmp(), home = tmp(), fuera = tmp();
+  writeFileSync(join(cwd, "tokens.json"), "{}");
+  writeFileSync(join(fuera, "notas.txt"), "x");
+  for (const ruta of ["tokens.json", join(fuera, "notas.txt")]) {
+    const r = cli(["--preset", "landing", "--modules", "diseno", "--design", ruta, "--yes"], cwd, home);
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.match(r.stderr, /--design: .*no termina en \.md/);
+  }
+  assert.deepEqual(readdirSync(cwd), ["tokens.json"]);
+});
+
+test("--design con un enlace .md que apunta fuera se rechaza aunque el destino sea un .md", () => {
+  const cwd = tmp(), home = tmp(), fuera = tmp();
+  writeFileSync(join(fuera, "secreto.md"), "SECRETO");
+  symlinkSync(join(fuera, "secreto.md"), join(cwd, "enlace.md"));
+  const r = cli(["--preset", "landing", "--modules", "diseno", "--design", "enlace.md", "--yes"], cwd, home);
   assert.notEqual(r.status, 0, r.stdout);
-  assert.match(r.stderr, /fuera del proyecto/);
-  assert.deepEqual(readdirSync(cwd), []);
+  assert.match(r.stderr, /enlace simbólico/);
+  assert.deepEqual(readdirSync(cwd), ["enlace.md"]);
+});
+
+test("checkDesignFile: la validación compartida con el wizard cubre todos los casos", () => {
+  const cwd = tmp(), fuera = tmp();
+  writeFileSync(join(cwd, "a.md"), "a");
+  writeFileSync(join(cwd, "B.MD"), "b");
+  writeFileSync(join(fuera, "c.md"), "c");
+  writeFileSync(join(cwd, "d.json"), "{}");
+  mkdirSync(join(cwd, "e.md"));
+  symlinkSync(join(fuera, "c.md"), join(cwd, "f.md"));
+  assert.equal(checkDesignFile("a.md", cwd).real, join(cwd, "a.md"));
+  assert.equal(checkDesignFile("B.MD", cwd).real, join(cwd, "B.MD"));
+  assert.equal(checkDesignFile(join(fuera, "c.md"), cwd).real, join(fuera, "c.md"));
+  assert.throws(() => checkDesignFile("no-existe.md", cwd), /no se puede leer/);
+  assert.throws(() => checkDesignFile("d.json", cwd), /no termina en \.md/);
+  assert.throws(() => checkDesignFile("e.md", cwd), /no es un fichero/);
+  assert.throws(() => checkDesignFile("f.md", cwd), /enlace simbólico/);
+  assert.throws(() => checkDesignFile("", cwd), /no es un fichero|no se puede leer/);
+  assert.throws(() => checkDesignFile(undefined, cwd), /no es un fichero|no se puede leer/);
 });
 
 test("--design con un fichero regular dentro del proyecto se copia a DESIGN.md", () => {
