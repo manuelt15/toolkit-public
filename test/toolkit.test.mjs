@@ -691,9 +691,11 @@ test("npm pack solo lleva lo de la allowlist", () => {
   const paquete = Array.isArray(salida) ? salida[0] : Object.values(salida)[0];
   const files = paquete.files.map((f) => f.path);
   for (const f of files) {
-    assert.match(f, /^(bin|src|catalogo|modulos|arquitecturas|plantillas|assets)\/|^(package\.json|README\.md|LICENSE)$/, `no debería ir en el paquete: ${f}`);
+    assert.match(f, /^(bin|src|catalogo|modulos|arquitecturas|plantillas|assets)\/|^(package\.json|npm-shrinkwrap\.json|README\.md|LICENSE)$/, `no debería ir en el paquete: ${f}`);
   }
   assert.ok(files.includes("catalogo/catalog.json"));
+  assert.ok(files.includes("npm-shrinkwrap.json"), "el shrinkwrap viaja en el paquete: fija el árbol de `skills`");
+  assert.ok(!files.some((f) => f.startsWith("scripts/")), "scripts/ (pin-external, build) no va en el paquete");
 });
 
 // ── hook: ruta absoluta sin romper comandos ─────────────────────────────────
