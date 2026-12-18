@@ -9,17 +9,17 @@
 // No escribe skills-lock.json ni ~/.agents/.skill-lock.json (son de otra herramienta): el dueño
 // del resultado definitivo es toolkit.lock.json, que escribe el llamador.
 import {
-  lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, mkdirSync, rmSync, renameSync, writeFileSync, symlinkSync, chmodSync, rmdirSync,
+  lstatSync, readdirSync, readFileSync, readlinkSync, mkdirSync, rmSync, renameSync, writeFileSync, symlinkSync, chmodSync, rmdirSync,
   openSync, writeSync, closeSync, constants,
 } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { inventoryExternalDirV1, hashExternalDirV1, validateExternalEntry, isCanonicalId, ExternalIntegrityError } from "./external-integrity.mjs";
 import { resolveInside } from "./project.mjs";
+import { CANON, inspectLink, linkPlan } from "./links.mjs";
 import { sanitizeOutput } from "./external-stage.mjs";
 
 const TX = ".agents/.tk-tx";
 const BACKUP = ".agents/.tk-backup";
-const CANON = ".agents/skills";
 // Dentro de la reserva `<id>.lock` (que crea tk con mkdir exclusivo, 0700): el diario y la copia de trabajo.
 const JOURNAL = "journal.json";
 const WORK = "new";
@@ -265,22 +265,18 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
     const final = hashExternalDirV1(dest);
     if (final !== entry.integridad) throw new ExternalIntegrityError(`El destino (${final}) no coincide con la huella aprobada (${entry.integridad})`, "hash-mismatch");
 
-    // 8. enlaces, solo los autorizados, nunca sobre algo que ya exista
+    // 8. enlaces, solo los autorizados, nunca sobre algo que ya exista. La misma inspección que enseñó el plan (links.mjs).
     const notes = [];
     for (const l of linkPlan(scope, id, agents)) {
       const abs = join(base, l.rel);
       const parent = dirname(abs);
-      const pst = lst(parent);
-      if (pst?.isSymbolicLink()) {
-        let same = false;
-        try { same = realpathSync(parent) === realpathSync(join(base, CANON)); } catch { /* enlace roto */ }
-        notes.push(same ? `${rel(parent)} ya apunta a ${CANON}: la skill es visible sin enlace propio.` : `${rel(parent)} es un enlace ajeno: no se crea ${l.rel}.`);
+      const v = inspectLink(base, l, true);
+      if (v.state === "visible") {
+        if (v.via === "parent") notes.push(v.note);
+        else if (l.shared) notes.push(sharedNote(l.rel));
         continue;
       }
-      const cur = lst(abs);
-      if (cur?.isSymbolicLink() && readlinkSync(abs) === l.target) { if (l.shared) notes.push(sharedNote(l.rel)); continue; }
-      if (cur) { notes.push(`${l.rel} ya existe y no es el enlace esperado a ${l.target}: no se toca${l.shared ? "; Claude no verá esta skill por ahí" : ""}.`); continue; }
-      try { chainOk(base, dirname(l.rel)); } catch (e) { notes.push(`${l.rel}: ${e.message}; no se crea el enlace.`); continue; }
+      if (v.state === "blocked") { notes.push(v.note); continue; }
       mkdirp(parent);
       F.symlinkSync(l.target, abs);
       createdLinks.push({ abs, target: l.target, rel: l.rel });
@@ -315,26 +311,3 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
 }
 
 const sharedNote = (relPath) => `Claude Code también podrá ver esta skill: ${relPath} comparte la carpeta .agents/skills, aunque uses su plugin.`;
-
-function chainOk(base, relDir) {
-  let cur = base;
-  for (const part of relDir.split("/").filter(Boolean)) {
-    cur = join(cur, part);
-    const st = lst(cur);
-    if (!st) return;
-    if (st.isSymbolicLink() || !st.isDirectory()) throw new Unsafe(`${relative(base, cur)} no es una carpeta real`);
-  }
-}
-
-function linkPlan(scope, id, agents) {
-  const plan = [];
-  if (scope === "proyecto") {
-    if (agents.includes("claude-code")) plan.push({ rel: ".claude/skills", target: "../.agents/skills", shared: true });
-    if (agents.includes("hermes-agent")) plan.push({ rel: `.hermes/skills/${id}`, target: `../../.agents/skills/${id}` });
-  } else {
-    if (agents.includes("claude-code")) plan.push({ rel: `.claude/skills/${id}`, target: `../../.agents/skills/${id}` });
-    if (agents.includes("hermes-agent")) plan.push({ rel: `.hermes/skills/${id}`, target: `../../.agents/skills/${id}` });
-  }
-  return plan;
-}
-

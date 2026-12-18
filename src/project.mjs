@@ -7,6 +7,7 @@ import {
   unlinkSync, openSync, closeSync, rmSync, rmdirSync,
 } from "node:fs";
 import { join, dirname, basename, extname, relative, sep } from "node:path";
+import { sameLink } from "./links.mjs";
 
 export const GITIGNORE = [".env*", "!.env.example", "node_modules/", ".DS_Store", "*.bak-toolkit-*"];
 
@@ -409,7 +410,7 @@ function applyOne(op, abs, origen, { dryRun, stamp, say, undo }) {
   }
   if (op.type === "symlink") {
     if (exists) {
-      const same = lstatSync(abs).isSymbolicLink() && readlinkSync(abs) === op.target;
+      const same = sameLink(abs, op.target); // un enlace equivalente (otra grafía) cuenta como el esperado
       say(same ? "=" : "!", op.path, same ? "" : "ya existe y no es el enlace esperado: no se toca");
       return;
     }

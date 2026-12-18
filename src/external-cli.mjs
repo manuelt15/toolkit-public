@@ -2,10 +2,11 @@
 // el plan antes de ejecutar nada, el valor de --install, la ejecución con informe y el inventario.
 // No lanza procesos por su cuenta: todo pasa por runApproved (src/external.mjs), que reconstruye los
 // argumentos desde el catálogo aprobado y exige consentimiento.
-import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENTS, consentAllows, runApproved, summarizeResults, exitCodeFor, knownAgents } from "./external.mjs";
 import { SKILLS_VERSION } from "./external-stage.mjs";
+import { inspectLinks } from "./links.mjs";
 import { readLockFile, writeLockAtomic, writeAtomicExclusive, installedLockEntry, updateExternalPending, pendingInstallLine, resolveInside } from "./project.mjs";
 
 const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", "hermes-agent": "Hermes" };
@@ -57,9 +58,6 @@ export function parseInstall(value) {
   return { ok: false, consent: "ninguno", explicit: false, message: `--install: ${CONSENTS.join(" | ")} (recibido ${JSON.stringify(value)})` };
 }
 
-const isLinkTo = (p, target) => { try { return lstatSync(p).isSymbolicLink() && readlinkSync(p) === target; } catch { return false; } };
-const lstatOrNull = (p) => { try { return lstatSync(p); } catch { return null; } };
-
 /**
  * Qué agentes verán DE VERDAD la copia de una externa, para enseñarlo antes del consentimiento. La carpeta canónica
  * (.agents/skills) la lee Codex; Claude Code la ve por el enlace compartido `.claude/skills -> ../.agents/skills`
@@ -69,21 +67,20 @@ const lstatOrNull = (p) => { try { return lstatSync(p); } catch { return null; }
  * @returns {Array<{ agent: string, via: string }>}
  */
 export function visibleAgents(step, { cwd = undefined, home = undefined, newProject = false } = {}) {
-  const targets = step.agents ?? [];
   const global = step.scope === "global";
-  const base = global ? home : cwd;
   const pre = global ? "~/" : "";
   const out = [];
+  // La misma inspección que usa la activación: visible / se creará / bloqueado (y un enlace equivalente cuenta como el esperado)
+  const v = inspectLinks({ scope: step.scope, id: step.id, targets: step.agents ?? [], base: global ? home : cwd, newProject });
   const comparte = `${pre}.claude/skills, enlace compartido con ${pre}.agents/skills`;
-  const claudeEsDestino = targets.includes("claude-code");
+  const claudeEsDestino = v.claude.wanted && (step.agents ?? []).includes("claude-code");
   const nota = claudeEsDestino || global ? "" : ": también la verá aunque uses su plugin";
-  const claudeDir = base ? join(base, ".claude/skills") : null;
-  const compartido = claudeDir ? isLinkTo(claudeDir, "../.agents/skills") : false;
-  if (compartido || (!global && newProject)) out.push({ agent: "claude-code", via: `${comparte}${nota}` });
-  else if (claudeEsDestino && global) out.push({ agent: "claude-code", via: `~/.claude/skills/${step.id}` });
-  else if (claudeEsDestino && !global && claudeDir && !lstatOrNull(claudeDir)) out.push({ agent: "claude-code", via: comparte });
+  if (v.claude.state === "visible" || v.claude.state === "create") {
+    const compartido = v.claude.shared || v.claude.via === "parent";
+    out.push({ agent: "claude-code", via: compartido ? `${comparte}${nota}` : `~/.claude/skills/${step.id}` });
+  }
   out.push({ agent: "codex", via: `${pre}.agents/skills` });
-  if (targets.includes("hermes-agent")) out.push({ agent: "hermes-agent", via: `${pre}.hermes/skills/${step.id}` });
+  if (v.hermes.state === "visible" || v.hermes.state === "create") out.push({ agent: "hermes-agent", via: `${pre}.hermes/skills/${step.id}` });
   return out;
 }
 
