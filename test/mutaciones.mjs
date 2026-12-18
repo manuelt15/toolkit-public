@@ -219,6 +219,13 @@ export const MUTANTES = [
     old: "if (kind === \"file\" && ext !== \".md\")", new: "if (false)" },
   { id: "e2-design-ext-tokens", file: "src/design.mjs", desc: "--design acepta unos tokens con cualquier extensión",
     old: "if (kind === \"tokens\" && !TOKEN_EXTS.includes(ext)) {", new: "if (false) {" },
+  // ── TP-1218-E3: doctor y tk new no revientan ante una raíz que es un enlace
+  { id: "e3-doctor-proyecto-enlace", file: "src/maintain.mjs", desc: "doctor no distingue una skill propia enlazada y la da por editada a mano",
+    old: "if (visto.motivo) res.warnings.push(`${s.id}: ${visto.motivo} en .agents/skills;", new: "if (false) res.warnings.push(`${s.id}: ${visto.motivo} en .agents/skills;" },
+  { id: "e3-doctor-global-enlace", file: "src/maintain.mjs", desc: "doctor da por distinta una copia global enlazada en vez de no verificable",
+    old: "if (visto.motivo) { sinVerificar.push(", new: "if (false) { sinVerificar.push(" },
+  { id: "e3-new-global-enlace", file: "src/new.mjs", desc: "tk new no avisa de que no anota la huella de una copia global enlazada",
+    old: "if (visto.motivo) log(", new: "if (false) log(" },
 ];
 
 // ── Lectura del resultado de node --test ─────────────────────────────────────

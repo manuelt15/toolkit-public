@@ -2,7 +2,7 @@
 // `tk doctor` (lock contra disco; --fix repara lo local). Todo parte de toolkit.lock.json.
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, symlinkSync, lstatSync, readlinkSync, rmSync, unlinkSync, realpathSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { agentsMd, hashDir, resolveInside, hookCommand, writeLockAtomic, updateExternalPending } from "./project.mjs";
+import { agentsMd, hashDir, tryHashDir, resolveInside, hookCommand, writeLockAtomic, updateExternalPending } from "./project.mjs";
 import { externalSteps, knownAgents, consentAllows } from "./external.mjs";
 import { isValidFingerprint, isFullSha, hashExternalDirV1, validateExternalEntry } from "./external-integrity.mjs";
 import { findIncompleteTransactions } from "./external-activate.mjs";
@@ -433,8 +433,12 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         continue;
       }
       if (typeof s.hash !== "string" || !s.hash) res.warnings.push(`${s.id}: el lock no anota su huella; no verificable (no se puede saber si está intacta)`);
-      else if (hashDir(dir) !== s.hash) res.warnings.push(`${s.id} cambió respecto a la versión instalada (editada a mano); doctor no la pisa`);
-      else res.ok.push(`${s.id} intacta`);
+      else {
+        const visto = tryHashDir(dir);
+        if (visto.motivo) res.warnings.push(`${s.id}: ${visto.motivo} en .agents/skills; no verificable (tk no calcula la huella de lo que hay detrás de un enlace)`);
+        else if (visto.hash !== s.hash) res.warnings.push(`${s.id} cambió respecto a la versión instalada (editada a mano); doctor no la pisa`);
+        else res.ok.push(`${s.id} intacta`);
+      }
       if (s.version && s.version !== version) res.warnings.push(`${s.id} es de tk ${s.version}; este tk es ${version}`);
     } else if (s.estado === "instalada" && !hasSkillMd(cwd, s.id)) {
       const pin = approvedPin(catalog.skills[s.id]);
@@ -468,12 +472,17 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
     if (!home || typeof s.hash !== "string") continue;
     const completa = isValidFingerprint(s.hash);
     const malas = [];
+    const sinVerificar = [];
     for (const rel of copias.dirs ?? []) {
       if ((copias.broken ?? []).includes(rel)) continue;
       const dir = join(home, rel.replace(/^~\//, ""), s.id);
-      if ((completa ? fullHashOf(dir) : hashDir(dir)) === s.hash) continue;
+      if (completa) { if (fullHashOf(dir) === s.hash) continue; malas.push(rel); continue; }
+      const visto = tryHashDir(dir);
+      if (visto.motivo) { sinVerificar.push(`${rel} ${visto.motivo}`); continue; }
+      if (visto.hash === s.hash) continue;
       malas.push(rel);
     }
+    for (const x of sinVerificar) res.warnings.push(`Skill ${s.id}: la copia ${x}; no verificable (tk no calcula la huella de lo que hay detrás de un enlace)`);
     if (!malas.length) continue;
     res.warnings.push(malas.length === 1
       ? `Skill ${s.id}: la copia ${malas[0]} no coincide con el hash del lock (otra versión o editada a mano); doctor no la pisa`

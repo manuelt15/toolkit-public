@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { planSkills, resolveModules } from "./plan.mjs";
-import { buildOps, applyOps, hashDir, readLockFile, NEXT_RECORDATORIO } from "./project.mjs";
+import { buildOps, applyOps, hashDir, tryHashDir, readLockFile, NEXT_RECORDATORIO } from "./project.mjs";
 import { globalSkillDir } from "./detect.mjs";
 import { externalSteps } from "./external.mjs";
 import { validateExternalEntry, hashExternalDirV1 } from "./external-integrity.mjs";
@@ -98,7 +98,9 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
       if (c.origen === "propia") { s.hash = hashDir(join(root, "assets/skills", s.id)); continue; }
       s.revision = globalSkills[s.id]?.commit ?? s.revision ?? null;
       const dir = globalSkillDir(home, s.id);
-      s.hash = dir ? hashDir(dir) : null;
+      const visto = dir ? tryHashDir(dir) : { hash: null };
+      s.hash = visto.hash;
+      if (visto.motivo) log(`Skill ${s.id}: la copia global ${visto.motivo}; el lock no anota su huella (no verificable)`);
       if (dir && validateExternalEntry(c, { strict: true }).complete) {
         try {
           const full = hashExternalDirV1(dir);

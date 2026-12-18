@@ -48,6 +48,16 @@ export function hashDir(dir) {
   return "sha256-" + h.digest("hex").slice(0, 16);
 }
 
+// Como hashDir, para quien no puede parar por una raíz rechazada (doctor, tk new): devuelve { hash } o { motivo },
+// sin ruta en el motivo. Solo mira la raíz (lo que hashDir rechaza); un fallo de lectura de dentro sigue siendo una excepción.
+export function tryHashDir(dir) {
+  let raiz;
+  try { raiz = lstatSync(dir); } catch (e) { return { hash: null, motivo: `no se puede leer (${e.code ?? e.message})` }; }
+  if (raiz.isSymbolicLink()) return { hash: null, motivo: "es un enlace simbólico" };
+  if (!raiz.isDirectory()) return { hash: null, motivo: "no es una carpeta" };
+  return { hash: hashDir(dir) };
+}
+
 export function agentsMd(config, catalog, version) {
   const skill = (id) => catalog.skills[id];
   const inProject = config.skills.filter((s) => s.scope === "proyecto").map((s) => ({ ...skill(s.id), estado: s.estado }));
