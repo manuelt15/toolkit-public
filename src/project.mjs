@@ -9,6 +9,13 @@ import { join, dirname, basename, extname, relative, sep } from "node:path";
 
 export const GITIGNORE = [".env*", "!.env.example", "node_modules/", ".DS_Store", "*.bak-toolkit-*"];
 
+// Recordatorio de los proyectos con el módulo next-react (en el plan de tk y en el AGENTS.md).
+// Next ya trae sus pautas para agentes, así que no hay skill de Next que instalar.
+export const NEXT_RECORDATORIO = [
+  "Next 16.3 o superior ya trae sus pautas para agentes: están en los docs incluidos y en el",
+  "AGENTS.md y el CLAUDE.md que genera `next dev`. No hay skill que instalar para eso.",
+];
+
 // Hook de arranque de Claude Code: llama a ESTE tk por ruta absoluta. Resolver `tk` en el PATH
 // deja que un paquete, un alias o una carpeta anterior en el PATH ejecute código en cada
 // sesión. Si el binario ya no está (otra máquina, otra instalación), el hook calla y `tk
@@ -65,6 +72,12 @@ export function agentsMd(config, catalog, version) {
     if (config.skills.some((s) => s.id === "diseno-propio")) {
       L.push("- Antes de la primera pantalla y al revisar UI: skill `diseno-propio` (y su checklist).");
     }
+  }
+  if (config.modules.includes("next-react")) {
+    L.push("");
+    L.push("## Next.js");
+    L.push(`- ${NEXT_RECORDATORIO[0]}`);
+    L.push(`  ${NEXT_RECORDATORIO[1]}`);
   }
   if (config.modules.length) {
     L.push("");

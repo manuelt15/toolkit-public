@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { planSkills, resolveModules } from "./plan.mjs";
-import { buildOps, applyOps, hashDir, readLockFile } from "./project.mjs";
+import { buildOps, applyOps, hashDir, readLockFile, NEXT_RECORDATORIO } from "./project.mjs";
 import { globalSkillDir } from "./detect.mjs";
 import { externalSteps } from "./external.mjs";
 import { validateExternalEntry, hashExternalDirV1 } from "./external-integrity.mjs";
@@ -84,6 +84,8 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
     if (sinAgentes) plan.push(sinAgentes);
     if (plan.length) log(plan.join("\n"));
   }
+  // Recordatorio de Next: lo ve quien monta un proyecto con next-react, haya o no plan de externas
+  if (config.modules.includes("next-react")) log(`Next.js: ${NEXT_RECORDATORIO.join(" ")}`);
 
   // Las skills globales ya están en la máquina: tk no las instala, pero anota qué copia hay
   // (commit del lock de `npx skills` si lo trae, y hash del contenido) para que el lock sirva
