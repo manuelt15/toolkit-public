@@ -431,7 +431,7 @@ function applyOne(op, abs, origen, { dryRun, stamp, say, undo }) {
     if (!dryRun) {
       const sep = exists && current.at(-1) !== "" ? "\n" : "";
       const antes = exists ? readFileSync(abs) : null;
-      undo.push({ what: op.path, run: () => (antes === null ? rmSync(abs, { force: true }) : writeFileSync(abs, antes)) });
+      undo.push({ what: op.path, run: () => (antes === null ? quitarSiExiste(abs) : writeFileSync(abs, antes)) });
       appendFileSync(abs, sep + missing.join("\n") + "\n");
     }
     return;
@@ -494,7 +494,18 @@ function applyOne(op, abs, origen, { dryRun, stamp, say, undo }) {
 }
 
 /** Quita lo que escribió la operación y devuelve la copia que había antes, si la hubo. */
-function restaurar(abs, est) {
-  if (est.escrito) rmSync(abs, { recursive: true, force: true });
+export function restaurar(abs, est, rm = rmSync) {
+  if (est.escrito) quitarSiExiste(abs, rm);
   if (est.bak) renameSync(est.bak, abs);
+}
+
+/**
+ * Quita una ruta; que no exista no es un fallo. `force` solo cubre ENOENT: según la versión de Node y el
+ * sistema, una ruta bajo un padre que es un fichero da ENOTDIR (Node 22.20 en Linux), y también es «no existe».
+ */
+export function quitarSiExiste(abs, rm = rmSync) {
+  try { rm(abs, { recursive: true, force: true }); } catch (e) {
+    const code = /** @type {any} */ (e).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
+  }
 }

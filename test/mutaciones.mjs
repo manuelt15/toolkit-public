@@ -332,6 +332,9 @@ export const MUTANTES = [
     new: "    const hijo = spawn(process.execPath, [\"--test\", ...tests], { cwd: ROOT, env });" },
   { id: "tmptk-arnes-no-borra-raiz", file: "test/mutaciones.mjs", desc: "el arnés deja la raíz de cada mutante sin borrar",
     old: "hijoActual = null; rutaRaiz = null;\n      try { borrarRaiz(raiz); }", new: "hijoActual = null; rutaRaiz = null;\n      try { void raiz; }" },
+  // ── TP-1218-E8: el rollback trata ENOTDIR como ausencia (Node 22.20 en Linux lo lanza desde rmSync force)
+  { id: "e8-rollback-enotdir-fallo", file: "src/project.mjs", desc: "el rollback vuelve a tratar ENOTDIR como un fallo de restauración",
+    old: 'if (code !== "ENOENT" && code !== "ENOTDIR") throw e;', new: 'if (code !== "ENOENT") throw e;' },
 ];
 
 // ── Lectura del resultado de node --test ─────────────────────────────────────
