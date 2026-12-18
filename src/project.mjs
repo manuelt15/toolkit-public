@@ -348,13 +348,32 @@ function rollbackOps(undo) {
   return fallos;
 }
 
-/** Crea las carpetas que falten y anota cómo quitar solo las que creó. */
+/** Crea una carpeta propia con mkdir; solo devuelve la entrada de deshacer si la creó y pudo confirmar su identidad. */
+/** @returns {Array<{ what: string, run: () => void }>} */
+function crearCarpetaPropia(d) {
+  try {
+    mkdirSync(d);
+  } catch (e) {
+    if (/** @type {any} */ (e).code === "EEXIST") return []; // otro proceso se adelantó: no es nuestra y no se borra
+    throw e;
+  }
+  let creada;
+  try { creada = lstatSync(d); } catch { return []; } // sin identidad confirmada no se podrá borrar con seguridad
+  return [{ what: `carpeta ${d}`, run: () => {
+    let st;
+    try { st = lstatSync(d); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT") return; throw e; }
+    if (!st.isDirectory() || st.isSymbolicLink() || st.ino !== creada.ino || st.dev !== creada.dev) throw new Error("ya no es la carpeta que se creó: no se borra");
+    if (readdirSync(d).length) throw new Error("no está vacía: no se borra");
+    rmdirSync(d);
+  } }];
+}
+
+/** Crea las carpetas que falten componente a componente y anota solo las que mkdir creó de verdad. */
 function mkdirpUndoable(dir, undo) {
   const nuevas = [];
   for (let d = dir; !existsAny(d); d = dirname(d)) nuevas.push(d);
   // La más cercana a la raíz se anota primero: al deshacer, en orden inverso, se quitan las hondas antes
-  for (const d of [...nuevas].reverse()) undo.push({ what: `carpeta ${d}`, run: () => rmdirSync(d) });
-  mkdirSync(dir, { recursive: true });
+  for (const d of [...nuevas].reverse()) undo.push(...crearCarpetaPropia(d));
 }
 
 function existsAny(p) {

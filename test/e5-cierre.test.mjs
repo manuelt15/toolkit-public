@@ -2,10 +2,10 @@
 // Ficheros temporales reales; sin red y sin instalador de verdad (los runners son falsos).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdirSync, writeFileSync, readFileSync, symlinkSync, lstatSync, chmodSync, readlinkSync } from "node:fs";
+import fs, { mkdirSync, writeFileSync, readFileSync, symlinkSync, lstatSync, chmodSync, readlinkSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { writeAtomicExclusive, updateExternalPending } from "../src/project.mjs";
+import { writeAtomicExclusive, updateExternalPending, applyOps } from "../src/project.mjs";
 import { externalSteps } from "../src/external.mjs";
 import { installExternals } from "../src/external-cli.mjs";
 import { tmp } from "./external-fixtures.mjs";
@@ -97,4 +97,47 @@ test("E5-1: un fallo al confirmar restaura también el lock con su modo original
   assert.equal(out.results[0].status, "failed", JSON.stringify(out.results[0]));
   assert.deepEqual(readFileSync(lock), lockAntes);
   assert.equal(lstatSync(lock).mode & 0o777, 0o640);
+});
+
+const existe = (p) => { try { lstatSync(p); return true; } catch { return false; } };
+
+test("E5-2: si otro proceso crea la carpeta entre el escaneo y el mkdir, el rollback no la borra", () => {
+  const cwd = tmp("toolkit-e5-");
+  const dir = join(cwd, ".claude");
+  const restauraMkdir = parchea("mkdirSync", (orig) => (/** @type {any} */ p, /** @type {any} */ opts) => {
+    if (String(p) === dir && !existe(dir)) { orig(p); } // otro proceso la crea justo antes
+    return orig(p, opts);
+  });
+  const restauraWrite = parchea("writeFileSync", (orig) => (/** @type {any} */ p, /** @type {any} */ datos, /** @type {any[]} */ ...r) => {
+    if (String(p) === join(cwd, "a.txt")) throw Object.assign(new Error("EIO: fallo simulado"), { code: "EIO" });
+    return orig(p, datos, ...r);
+  });
+  let error;
+  try {
+    applyOps(cwd, [{ type: "symlink", path: ".claude/skills", target: "../.agents/skills" }, { type: "file", path: "a.txt", content: "x" }], { stamp: "t" });
+  } catch (e) { error = /** @type {any} */ (e); } finally { restauraMkdir(); restauraWrite(); }
+  assert.ok(error, "debía fallar");
+  assert.match(error.message, /a\.txt: falló al aplicar/, error.message);
+  assert.equal(existe(dir), true, "el rollback borró una carpeta que no creó applyOps");
+});
+
+test("E5-2: el rollback no borra una carpeta creada por applyOps si fue sustituida por otra (identidad distinta)", () => {
+  const cwd = tmp("toolkit-e5-");
+  const dir = join(cwd, ".claude");
+  const restaura = parchea("writeFileSync", (orig) => (/** @type {any} */ p, /** @type {any} */ datos, /** @type {any[]} */ ...r) => {
+    if (String(p) === join(cwd, "a.txt")) {
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir); // otra carpeta en la misma ruta, con otro inodo
+      throw Object.assign(new Error("EIO: fallo simulado"), { code: "EIO" });
+    }
+    return orig(p, datos, ...r);
+  });
+  let error;
+  try {
+    applyOps(cwd, [{ type: "symlink", path: ".claude/skills", target: "../.agents/skills" }, { type: "file", path: "a.txt", content: "x" }], { stamp: "t" });
+  } catch (e) { error = /** @type {any} */ (e); } finally { restaura(); }
+  assert.ok(error, "debía fallar");
+  assert.match(error.message, /NO se pudo revertir del todo/, error.message);
+  assert.match(error.message, /carpeta/, error.message);
+  assert.equal(existe(dir), true, "el rollback borró la carpeta nueva que no era la suya");
 });
