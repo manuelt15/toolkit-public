@@ -416,8 +416,18 @@ function applyOne(op, abs, origen, { dryRun, stamp, say, undo }) {
     say("+", op.path, `enlace a ${op.target}`);
     if (!dryRun) {
       mkdirpUndoable(dirname(abs), undo);
-      undo.push({ what: op.path, run: () => rmSync(abs, { force: true }) });
       symlinkSync(op.target, abs);
+      // El borrado se registra DESPUÉS de crear el enlace (si symlinkSync falla, no hay nada suyo que quitar) y, al
+      // deshacer, solo se borra si sigue siendo exactamente lo que se creó (mismo inodo, sigue siendo enlace y mismo destino).
+      const creado = lstatSync(abs);
+      undo.push({ what: op.path, run: () => {
+        let st;
+        try { st = lstatSync(abs); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT") return; throw e; } // ya no está: nada que borrar
+        if (!st.isSymbolicLink() || st.ino !== creado.ino || st.dev !== creado.dev || readlinkSync(abs) !== op.target) {
+          throw new Error("ya no es el enlace que se creó: no se borra");
+        }
+        unlinkSync(abs);
+      } });
     }
     return;
   }
