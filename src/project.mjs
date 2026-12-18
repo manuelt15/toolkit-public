@@ -29,6 +29,11 @@ export const hookCommand = (tkBin) => `[ -x ${shq(tkBin)} ] && ${shq(tkBin)} sta
 // uno a un ancestro no terminaría): cuentan por su destino escrito, como un fichero más. Sin
 // enlaces el formato es el de siempre, para que las huellas de los locks existentes sigan casando.
 export function hashDir(dir) {
+  // La raíz se comprueba antes de abrirla: un enlace (a fuera, a un ancestro) o un fichero no es una skill
+  let raiz;
+  try { raiz = lstatSync(dir); } catch (e) { throw new Error(`no se puede leer ${dir} (${e.code ?? e.message})`, { cause: e }); }
+  if (raiz.isSymbolicLink()) throw new Error(`${dir} es un enlace simbólico: no se calcula la huella de lo que hay detrás`);
+  if (!raiz.isDirectory()) throw new Error(`${dir} no es una carpeta`);
   const h = createHash("sha256");
   const walk = (d) => {
     for (const name of readdirSync(d).sort()) {
