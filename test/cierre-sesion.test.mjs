@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, chmodSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { execFileSync } from "node:child_process";
 import { startBrief, close, checklist, prunePending } from "../src/session.mjs";
 
@@ -135,5 +135,38 @@ test("close escribe el handover y MEMORY.md con temporal: si falla, MEMORY.md qu
     assert.deepEqual(readdirSync(mem).filter((f) => f.includes(".tmp-")), []);
   } finally {
     chmodSync(mem, 0o755);
+  }
+});
+
+// ── toolkit-public-2026-12-02-008: lock con forma mínima antes de escribir ──
+
+/** Foto del árbol de una carpeta: ruta relativa -> contenido (o "<dir>"). */
+function arbol(dir) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      out[relative(dir, p)] = e.isDirectory() ? "<dir>" : readFileSync(p, "utf8");
+      if (e.isDirectory()) walk(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+test("close aborta con un lock sin forma mínima y el árbol de memory/ queda idéntico", () => {
+  for (const lock of [{}, { arquitectura: "web", modulos: "no-es-lista", skills: [] }]) {
+    const cwd = proyecto();
+    writeFileSync(join(cwd, "toolkit.lock.json"), JSON.stringify(lock));
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.t", ...args], { cwd, stdio: "ignore" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "inicio");
+    const antes = arbol(join(cwd, "memory"));
+    assert.throws(
+      () => close(cwd, { today: "2026-12-18", slug: "lock-malo", log: () => {} }),
+      /toolkit\.lock\.json/,
+    );
+    assert.deepEqual(arbol(join(cwd, "memory")), antes);
   }
 });

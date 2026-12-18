@@ -43,7 +43,24 @@ function writeAtomic(dest, content) {
 
 function readLock(cwd) {
   const p = join(cwd, "toolkit.lock.json");
-  return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+  if (!existsSync(p)) return null;
+  let lock;
+  try {
+    lock = JSON.parse(readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new Error(`toolkit.lock.json no es JSON válido: ${e.message}`);
+  }
+  // Forma mínima para poder leer y escribir sin reventar a mitad del cierre
+  if (!lock || typeof lock !== "object" || Array.isArray(lock)) {
+    throw new Error("toolkit.lock.json inválido: se esperaba un objeto con la forma que escribe tk.");
+  }
+  if (!Array.isArray(lock.modulos)) {
+    throw new Error("toolkit.lock.json inválido: falta `modulos` como lista (o no es una lista). Corrige el lock antes de seguir.");
+  }
+  if (lock.skills !== undefined && !Array.isArray(lock.skills)) {
+    throw new Error("toolkit.lock.json inválido: `skills` no es una lista.");
+  }
+  return lock;
 }
 
 // Viñetas de «⏳ Abierto» más los títulos de otras secciones abiertas
@@ -87,7 +104,13 @@ function handovers(cwd, avisos = null) {
 // ── start ───────────────────────────────────────────────────────────────────
 
 export function startBrief(cwd) {
-  const lock = readLock(cwd);
+  let lock;
+  try {
+    lock = readLock(cwd);
+  } catch (e) {
+    // Es un hook de sesión: si el lock está roto, se dice y no se vuelca una traza
+    return `═══ tk start: ${basename(cwd)} ═══\nAviso: ${e.message}`;
+  }
   if (!lock) return null; // no es un proyecto del toolkit: el hook no dice nada
   const avisos = [];
   const agents = readInside(cwd, "AGENTS.md", avisos);
