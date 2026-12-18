@@ -118,7 +118,8 @@ test("el aviso de una skill se enseña antes de ejecutar su comando", () => {
   assert.ok(a >= 0, out);
   const cmd = out.indexOf("Ejecutará en una carpeta temporal:", a);
   assert.ok(a < cmd, out);
-  assert.ok(out.indexOf("Origen: vercel-labs/skills") < a, "primero el origen y el commit, luego el aviso, luego el comando");
+  const o = out.indexOf("Origen: vercel-labs/skills");
+  assert.ok(o >= 0 && o < a, "primero el origen y el commit, luego el aviso, luego el comando");
 });
 
 test("mapas arrastra diseno por requires", () => {

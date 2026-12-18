@@ -103,7 +103,8 @@ test("buildEnv: PATH es solo la carpeta bin del temporal (un enlace a git): nunc
 test("sanitizeOutput: quita secuencias de escape y controles de terminal y recorta", () => {
   assert.equal(sanitizeOutput("\u001b[31mrojo\u001b[0m ok\u0007\u0000\r\n"), "rojo ok\n");
   assert.equal(sanitizeOutput("\u001b]0;título\u0007texto"), "texto");
-  assert.equal(sanitizeOutput("x".repeat(50), 10).length <= 14, true);
+  assert.equal(sanitizeOutput("x".repeat(50), 10), `${"x".repeat(10)}…`);
+  assert.equal(sanitizeOutput("x".repeat(10), 10), "x".repeat(10), "justo en el límite no se recorta");
 });
 
 // ── camino feliz ─────────────────────────────────────────────────────────────
