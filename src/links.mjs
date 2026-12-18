@@ -18,8 +18,12 @@ export function sameLink(abs, target) {
   try {
     if (!lstatSync(abs).isSymbolicLink()) return false;
     const texto = readlinkSync(abs);
-    if (texto === target) return true;
     const dir = dirname(abs);
+    // Si los dos existen manda la ruta real: una grafía igual puede esconder otro destino por un ancestro enlazado.
+    try {
+      if (realpathSync(abs) !== realpathSync(resolve(dir, target))) return false;
+    } catch { /* enlace roto o destino aún inexistente: se compara la grafía */ }
+    if (texto === target) return true;
     if (resolve(dir, texto) === resolve(dir, target)) return true;
     return realpathSync(abs) === realpathSync(resolve(dir, target));
   } catch { return false; }
@@ -86,8 +90,14 @@ export function inspectLinks({ scope, id, targets = [], base = null, newProject 
   const claude = { rel: proyecto ? ".claude/skills" : `.claude/skills/${id}`, target: proyecto ? "../.agents/skills" : `../../.agents/skills/${id}`, shared: proyecto };
   const hermes = { rel: `.hermes/skills/${id}`, target: `../../.agents/skills/${id}` };
   const hermesWanted = targets.includes("hermes-agent");
+  let claudeRes = inspectLink(base, claude, claudeWanted);
+  // En un proyecto, .claude/skills puede ser una carpeta real con un enlace válido por skill: también hace visible a Claude.
+  if (proyecto && claudeWanted && claudeRes.state === "blocked" && base) {
+    const v = inspectLink(base, { rel: `.claude/skills/${id}`, target: `../../.agents/skills/${id}` }, claudeWanted);
+    if (v.state === "visible") claudeRes = { ...v, note: v.note || `.claude/skills/${id} ya apunta a .agents/skills/${id}: la skill es visible sin enlace compartido.` };
+  }
   return {
-    claude: { ...inspectLink(base, claude, claudeWanted), shared: proyecto, wanted: claudeWanted, rel: claude.rel },
+    claude: { ...claudeRes, shared: proyecto, wanted: claudeWanted, rel: claude.rel },
     hermes: { ...inspectLink(base, hermes, hermesWanted), wanted: hermesWanted, rel: hermes.rel },
   };
 }

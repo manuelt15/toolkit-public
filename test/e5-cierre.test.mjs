@@ -10,6 +10,7 @@ import { writeAtomicExclusive, updateExternalPending, applyOps } from "../src/pr
 import { externalSteps } from "../src/external.mjs";
 import { installExternals } from "../src/external-cli.mjs";
 import { doctor } from "../src/maintain.mjs";
+import { sameLink } from "../src/links.mjs";
 import { findIncompleteTransactions } from "../src/external-activate.mjs";
 import { tmp, escribirArbol, skillFiles } from "./external-fixtures.mjs";
 import { proyecto, agregar, runnerPara, NOW, fx, montar, mantener, lockDe, ROOT } from "./e4-ayudas.mjs";
@@ -270,4 +271,32 @@ test("E5-6: el CLI de doctor no imprime lineas sin prefijo por un campo con salt
   const r = spawnSync(process.execPath, [join(ROOT, "bin", "tk.mjs"), "doctor"], { cwd, env: { ...process.env, TOOLKIT_HOME: home }, encoding: "utf8" });
   assert.ok(!r.stdout.includes("\nINYECCION"), r.stdout);
   assert.ok(r.stdout.includes("perfilX\\nINYECCION"), r.stdout);
+});
+
+test("E5-7: proyecto con .claude/skills real y enlace por skill valido: el plan incluye a Claude y la activacion no lo omite", () => {
+  const { cat, cwd, home } = proyecto();
+  const skillsDir = join(cwd, ".claude/skills");
+  rmSync(skillsDir);
+  mkdirSync(skillsDir);
+  symlinkSync("../../.agents/skills/tdd", join(skillsDir, "tdd"));
+  const out = [];
+  agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner: runnerPara(cat), log: (l) => out.push(l) });
+  const texto = out.join("\n");
+  const veran = texto.split("\n").find((l) => /Los verán:/.test(l)) ?? "";
+  assert.match(veran, /Claude Code/, `el plan omite a Claude: ${veran}`);
+  assert.match(texto, /Claude Code también podrá ver esta skill/, texto);
+  assert.doesNotMatch(texto, /Claude no verá|no es el enlace esperado/);
+  assert.equal(readlinkSync(join(skillsDir, "tdd")), "../../.agents/skills/tdd", "no se tocó el enlace del usuario");
+});
+
+test("E5-7: sameLink no da por bueno un enlace con la misma grafia si su destino real es otro", () => {
+  const cwd = tmp("toolkit-e5-");
+  mkdirSync(join(cwd, ".agents/skills/tdd"), { recursive: true });
+  mkdirSync(join(cwd, "a/b/c/skills"), { recursive: true });
+  mkdirSync(join(cwd, "a/b/.agents/skills/tdd"), { recursive: true });
+  mkdirSync(join(cwd, ".hermes"), { recursive: true });
+  symlinkSync("../a/b/c/skills", join(cwd, ".hermes/skills"));
+  symlinkSync("../../.agents/skills/tdd", join(cwd, "a/b/c/skills/tdd"));
+  const abs = join(cwd, ".hermes/skills/tdd");
+  assert.equal(sameLink(abs, "../../.agents/skills/tdd"), false);
 });

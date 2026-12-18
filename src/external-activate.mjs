@@ -276,6 +276,13 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
         else if (l.shared) notes.push(sharedNote(l.rel));
         continue;
       }
+      if (v.state === "blocked") {
+        // En un proyecto, una carpeta .claude/skills real con el enlace válido por skill ya hace visible a Claude.
+        if (l.shared && inspectLink(base, { rel: `.claude/skills/${id}`, target: `../../.agents/skills/${id}` }, true).state === "visible") {
+          notes.push(sharedNote(l.rel));
+          continue;
+        }
+      }
       if (v.state === "blocked") { notes.push(v.note); continue; }
       mkdirp(parent);
       F.symlinkSync(l.target, abs);
