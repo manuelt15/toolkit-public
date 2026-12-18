@@ -13,7 +13,20 @@ function git(cwd, args) {
   catch { return null; }
 }
 
-const read = (p) => (existsSync(p) ? readFileSync(p, "utf8") : "");
+// Lee un fichero del proyecto sin salir de él: si la ruta real cae fuera (enlace a otra
+// carpeta o a un fichero de fuera), no se lee. Con `avisos` anota el motivo y devuelve "";
+// sin `avisos` (checklist, close) lanza el error de contención.
+function readInside(cwd, rel, avisos = null) {
+  const abs = join(cwd, rel);
+  if (!existsSync(abs)) return "";
+  try {
+    resolveInside(cwd, rel);
+  } catch (e) {
+    if (avisos) { avisos.push(`Lectura omitida de ${rel}: ${e.message}`); return ""; }
+    throw e;
+  }
+  return readFileSync(abs, "utf8");
+}
 
 function readLock(cwd) {
   const p = join(cwd, "toolkit.lock.json");
@@ -41,9 +54,16 @@ function lastLesson(text) {
 }
 
 // Del más antiguo al más reciente: por la fecha del nombre y, el mismo día, por modificación
-function handovers(cwd) {
-  const dir = join(cwd, "memory/handovers-archive");
+function handovers(cwd, avisos = null) {
+  const rel = "memory/handovers-archive";
+  const dir = join(cwd, rel);
   if (!existsSync(dir)) return [];
+  try {
+    resolveInside(cwd, rel);
+  } catch (e) {
+    if (avisos) avisos.push(`Lectura omitida de ${rel}/: ${e.message}`);
+    return [];
+  }
   const day = (f) => f.slice(9, 19);
   return readdirSync(dir).filter((f) => /^HANDOVER-.*\.md$/.test(f))
     .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs }))
@@ -56,11 +76,12 @@ function handovers(cwd) {
 export function startBrief(cwd) {
   const lock = readLock(cwd);
   if (!lock) return null; // no es un proyecto del toolkit: el hook no dice nada
-  const agents = read(join(cwd, "AGENTS.md"));
+  const avisos = [];
+  const agents = readInside(cwd, "AGENTS.md", avisos);
   const desc = agents.match(/## Este proyecto\n([^\n]+)/)?.[1]?.trim();
-  const items = openItems(read(join(cwd, "memory/pending.md")));
-  const lesson = lastLesson(read(join(cwd, "memory/lessons.md")).split("\n").slice(3).join("\n"));
-  const ho = handovers(cwd).at(-1);
+  const items = openItems(readInside(cwd, "memory/pending.md", avisos));
+  const lesson = lastLesson(readInside(cwd, "memory/lessons.md", avisos).split("\n").slice(3).join("\n"));
+  const ho = handovers(cwd, avisos).at(-1);
   const pendingSkills = (lock.skills ?? []).filter((s) => s.estado === "pendiente").length;
 
   const L = [`═══ tk start: ${basename(cwd)} ═══`];
@@ -78,6 +99,7 @@ export function startBrief(cwd) {
   }
   if (pendingSkills) L.push(`Skills pendientes de instalar: ${pendingSkills} (ver memory/pending.md)`);
   L.push("Al terminar con cambios: skill `cierre` (usa `tk close`).");
+  for (const a of avisos) L.push(`Aviso: ${a}`);
   return L.join("\n");
 }
 
@@ -128,7 +150,7 @@ export function checklist(cwd, lock) {
 
   let deps = [];
   try {
-    const pkg = JSON.parse(read(join(cwd, "package.json")) || "{}");
+    const pkg = JSON.parse(readInside(cwd, "package.json") || "{}");
     deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
   } catch { /* package.json roto: no se comprueba */ }
   const active = new Set(lock.modulos);
@@ -166,7 +188,7 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
   const lock = readLock(cwd);
   if (!lock) throw new Error("No hay toolkit.lock.json: no es un proyecto del toolkit. Usa la skill cierre a mano.");
   const memDir = join(cwd, "memory");
-  const existing = handovers(cwd).find((f) => read(join(memDir, "handovers-archive", f)).includes(HUECO));
+  const existing = handovers(cwd).find((f) => readInside(cwd, `memory/handovers-archive/${f}`).includes(HUECO));
   const ch = changesSinceLastClose(cwd);
 
   if (!existing && !ch.commits.length && !ch.status.length) {
@@ -196,7 +218,7 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
     writeFileSync(resolveInside(cwd, `memory/handovers-archive/${file}`), body);
     const idx = resolveInside(cwd, "memory/MEMORY.md");
     const line = `- [Handover ${today}: ${s}](handovers-archive/${file}) - ${HUECO}`;
-    const text = read(idx);
+    const text = readInside(cwd, "memory/MEMORY.md");
     writeFileSync(idx, text.replace(/\n*$/, "\n") + line + "\n");
     log(`+ memory/handovers-archive/${file}`);
     log("+ línea en memory/MEMORY.md");
@@ -221,8 +243,8 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
 export function commitClose(cwd, { today, log = console.log }) {
   const memDir = join(cwd, "memory");
   const pend = [];
-  for (const f of handovers(cwd)) if (read(join(memDir, "handovers-archive", f)).includes(HUECO)) pend.push(`memory/handovers-archive/${f}`);
-  if (read(join(memDir, "MEMORY.md")).includes(HUECO)) pend.push("memory/MEMORY.md");
+  for (const f of handovers(cwd)) if (readInside(cwd, `memory/handovers-archive/${f}`).includes(HUECO)) pend.push(`memory/handovers-archive/${f}`);
+  if (readInside(cwd, "memory/MEMORY.md").includes(HUECO)) pend.push("memory/MEMORY.md");
   if (pend.length) throw new Error(`Quedan huecos sin rellenar (${HUECO}) en: ${pend.join(", ")}`);
   const moved = prunePending(memDir, today, { cwd });
   if (moved.length) log(`~ pending.md: ${moved.length} sección(es) archivada(s)`);
