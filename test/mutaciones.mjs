@@ -292,7 +292,7 @@ export const MUTANTES = [
     old: "return sanitizeOutput(String(text ?? \"\").replaceAll(\"\\n\", \"\\\\n\").replaceAll(\"\\t\", \"\\\\t\"), max);",
     new: "return sanitizeOutput(text, max);" },
   { id: "e5-7-claude-por-skill", file: "src/links.mjs", desc: "el plan no mira el enlace por skill cuando .claude/skills es una carpeta real",
-    old: "if (proyecto && claudeWanted && claudeRes.state === \"blocked\" && base) {",
+    old: "if (proyecto && claudeRes.state === \"blocked\" && base) {",
     new: "if (false && base) {" },
   { id: "e5-7-destino-real", file: "src/links.mjs", desc: "sameLink acepta la grafía igual antes de mirar el destino real",
     old: "      if (realpathSync(abs) !== realpathSync(resolve(dir, target))) return false;\n",
@@ -300,6 +300,12 @@ export const MUTANTES = [
   { id: "e5-8-ancestro-sin-ruta-completa", file: "src/links.mjs", desc: "un ancestro enlazado cuenta como visible por el texto del enlace y no por la ruta final",
     old: "      let igual = final !== null && final === esperado;",
     new: "      let igual = false;\n      try { igual = resolve(dirname(cur), readlinkSync(cur)) === resolve(base, CANON); } catch { /* roto */ }" },
+  { id: "e5-3-ausencia-como-error", file: "src/external-cli.mjs", desc: "un fichero ausente del inventario aborta como si no se pudiera leer",
+    old: 'if (/** @type {any} */ (e).code === "ENOENT" || /** @type {any} */ (e).code === "ENOTDIR") return { rel, bytes: null, mode: 0 };', new: 'if (false) return { rel, bytes: null, mode: 0 };' },
+  // ── TP-1218-E6: fichas de la revisión final (S11)
+  { id: "e6-s11-inspeccion-solo-si-claude-destino", file: "src/links.mjs", desc: "el enlace por skill existente solo se mira si tk va a crear enlaces de Claude (con plugin se omite a Claude del plan)",
+    old: "if (proyecto && claudeRes.state === \"blocked\" && base) {",
+    new: "if (proyecto && claudeWanted && claudeRes.state === \"blocked\" && base) {" },
   // TP-1218-TMPTK: el temporal de cada ejecución es propio y se borra.
   { id: "tmptk-envoltorio-no-borra", file: "scripts/con-temporal.mjs", desc: "el envoltorio deja la raíz de la ejecución en el temporal",
     old: "      try { borrarRaiz(raiz); } catch (e) { return falla(e); }\n",

@@ -95,12 +95,14 @@ export function inspectLinks({ scope, id, targets = [], base = null, newProject 
   const hermesWanted = targets.includes("hermes-agent");
   let claudeRes = inspectLink(base, claude, claudeWanted);
   // En un proyecto, .claude/skills puede ser una carpeta real con un enlace válido por skill: también hace visible a Claude.
-  if (proyecto && claudeWanted && claudeRes.state === "blocked" && base) {
+  // Es solo una comprobación de lo que YA existe: no depende de que tk vaya a crear enlaces de Claude (con plugin no los crea).
+  let porSkill = false;
+  if (proyecto && claudeRes.state === "blocked" && base) {
     const v = inspectLink(base, { rel: `.claude/skills/${id}`, target: `../../.agents/skills/${id}` }, claudeWanted);
-    if (v.state === "visible") claudeRes = { ...v, note: v.note || `.claude/skills/${id} ya apunta a .agents/skills/${id}: la skill es visible sin enlace compartido.` };
+    if (v.state === "visible") { claudeRes = { ...v, note: v.note || `.claude/skills/${id} ya apunta a .agents/skills/${id}: la skill es visible sin enlace compartido.` }; porSkill = true; }
   }
   return {
-    claude: { ...claudeRes, shared: proyecto, wanted: claudeWanted, rel: claude.rel },
+    claude: { ...claudeRes, shared: proyecto && !porSkill, wanted: claudeWanted, rel: porSkill ? `.claude/skills/${id}` : claude.rel },
     hermes: { ...inspectLink(base, hermes, hermesWanted), wanted: hermesWanted, rel: hermes.rel },
   };
 }

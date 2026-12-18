@@ -2,7 +2,7 @@
 // Ficheros temporales reales; sin red y sin instalador de verdad (los runners son falsos).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdirSync, writeFileSync, readFileSync, symlinkSync, lstatSync, chmodSync, readlinkSync, rmSync, renameSync } from "node:fs";
+import fs, { existsSync, readdirSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, lstatSync, chmodSync, readlinkSync, rmSync, renameSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -164,6 +164,26 @@ test("E5-3: si no se puede leer un fichero del inventario al tomar la copia, se 
   assert.deepEqual(readFileSync(lock), lockAntes);
 });
 
+test("E5-3: sin memory/pending.md el inventario se confirma y no se recrea (ausente no es error)", () => {
+  const { cat, cwd, home } = proyecto();
+  rmSync(join(cwd, "memory/pending.md"));
+  const out = agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner: runnerPara(cat), log: () => {} });
+  assert.equal(out.results[0].status, "verified", JSON.stringify(out.results[0]));
+  assert.equal(existsSync(join(cwd, "memory/pending.md")), false);
+});
+
+test("E5-3: si AGENTS.md no existía y el inventario falla, la restauración retira el que se creó", () => {
+  const { cat, cwd, home } = proyecto();
+  rmSync(join(cwd, "AGENTS.md"));
+  const steps = externalSteps(cat, [{ id: "tdd" }], ["claude-code", "codex", "hermes-agent"]);
+  const out = installExternals({
+    steps, catalog: cat, cwd, home, consent: "proyecto", runner: runnerPara(cat), log: () => {}, now: NOW,
+    refreshAgents: () => { writeFileSync(join(cwd, "AGENTS.md"), "x"); throw new Error("fallo simulado"); },
+  });
+  assert.equal(out.results[0].status, "failed", JSON.stringify(out.results[0]));
+  assert.equal(existsSync(join(cwd, "AGENTS.md")), false, "la restauración dejó el AGENTS.md que no existía");
+});
+
 test("E5-3: si retain no puede actualizar el diario, el resultado no anuncia que quedo evidencia", () => {
   const { cat, cwd, home } = proyecto();
   let renombresLock = 0;
@@ -311,4 +331,25 @@ test("E5-8: un ancestro enlazado solo cuenta como visible si la ruta completa fi
   symlinkSync(".agents", join(cwd, ".claude"));
   v = inspectLinks({ scope: "proyecto", id: "tdd", targets: ["claude-code"], base: cwd });
   assert.equal(v.claude.state, "visible");
+});
+
+test("S11 informa visibilidad sin crear enlace Claude", () => {
+  // better-auth-best-practices tiene plugin de Claude: tk no enlaza a Claude, pero si el proyecto ya trae el enlace por skill,
+  // Claude verá la copia y el plan tiene que decirlo (por esa ruta, no por un enlace compartido que no existe).
+  const id = "better-auth-best-practices";
+  const { cat, cwd, home } = proyecto(["tdd", id]);
+  const skillsDir = join(cwd, ".claude/skills");
+  rmSync(skillsDir);
+  mkdirSync(skillsDir);
+  symlinkSync(`../../.agents/skills/${id}`, join(skillsDir, id));
+  const out = [];
+  agregar(cwd, home, cat, id, { consent: "proyecto", runner: runnerPara(cat), log: (l) => out.push(l) });
+  const texto = out.join("\n");
+  const veran = texto.split("\n").find((l) => /Los verán:/.test(l)) ?? "";
+  assert.match(veran, /Claude Code/, `el plan omite a Claude: ${veran}`);
+  assert.match(veran, new RegExp(`\\.claude/skills/${id}`), `no dice la ruta por skill: ${veran}`);
+  assert.doesNotMatch(veran, /enlace compartido/, `anuncia un enlace compartido inexistente: ${veran}`);
+  assert.equal(readlinkSync(join(skillsDir, id)), `../../.agents/skills/${id}`, "se tocó el enlace del usuario");
+  assert.deepEqual(readdirSync(skillsDir), [id], "se crearon enlaces de Claude");
+  assert.equal(lstatSync(skillsDir).isSymbolicLink(), false, "se sustituyó la carpeta de Claude");
 });
