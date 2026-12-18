@@ -41,9 +41,9 @@
     "prepublishOnly": "npm test && scripts/audit.sh --pack"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.1",
+    "@eslint/js": "10.0.1",
     "@types/node": "24.19.4",
-    "eslint": "9.39.1",
+    "eslint": "10.17.0",
     "globals": "16.5.0",
     "typescript": "5.9.3",
     "yaml": "2.9.1"
