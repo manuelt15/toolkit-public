@@ -2,7 +2,7 @@
 // El juicio (qué se hizo, qué queda, qué se decidió) lo pone el agente con la skill `cierre`:
 // close deja huecos marcados y `close --commit` se niega a commitear mientras quede alguno.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, appendFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, statSync, renameSync, unlinkSync } from "node:fs";
 import { join, basename, dirname, relative } from "node:path";
 import { resolveInside } from "./project.mjs";
 
@@ -13,11 +13,54 @@ function git(cwd, args) {
   catch { return null; }
 }
 
-const read = (p) => (existsSync(p) ? readFileSync(p, "utf8") : "");
+// Lee un fichero del proyecto sin salir de él: si la ruta real cae fuera (enlace a otra
+// carpeta o a un fichero de fuera), no se lee. Con `avisos` anota el motivo y devuelve "";
+// sin `avisos` (checklist, close) lanza el error de contención.
+function readInside(cwd, rel, avisos = null) {
+  const abs = join(cwd, rel);
+  if (!existsSync(abs)) return "";
+  try {
+    resolveInside(cwd, rel);
+  } catch (e) {
+    if (avisos) { avisos.push(`Lectura omitida de ${rel}: ${e.message}`); return ""; }
+    throw e;
+  }
+  return readFileSync(abs, "utf8");
+}
+
+// Escritura atómica: temporal en la misma carpeta que el destino y rename. Quien llama ya
+// pasó el destino por resolveInside (contención comprobada).
+function writeAtomic(dest, content) {
+  const tmp = join(dirname(dest), `.${basename(dest)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    writeFileSync(tmp, content);
+    renameSync(tmp, dest);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* el temporal no llegó a crearse */ }
+    throw e;
+  }
+}
 
 function readLock(cwd) {
   const p = join(cwd, "toolkit.lock.json");
-  return existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null;
+  if (!existsSync(p)) return null;
+  let lock;
+  try {
+    lock = JSON.parse(readFileSync(p, "utf8"));
+  } catch (e) {
+    throw new Error(`toolkit.lock.json no es JSON válido: ${e.message}`);
+  }
+  // Forma mínima para poder leer y escribir sin reventar a mitad del cierre
+  if (!lock || typeof lock !== "object" || Array.isArray(lock)) {
+    throw new Error("toolkit.lock.json inválido: se esperaba un objeto con la forma que escribe tk.");
+  }
+  if (!Array.isArray(lock.modulos)) {
+    throw new Error("toolkit.lock.json inválido: falta `modulos` como lista (o no es una lista). Corrige el lock antes de seguir.");
+  }
+  if (lock.skills !== undefined && !Array.isArray(lock.skills)) {
+    throw new Error("toolkit.lock.json inválido: `skills` no es una lista.");
+  }
+  return lock;
 }
 
 // Viñetas de «⏳ Abierto» más los títulos de otras secciones abiertas
@@ -41,9 +84,16 @@ function lastLesson(text) {
 }
 
 // Del más antiguo al más reciente: por la fecha del nombre y, el mismo día, por modificación
-function handovers(cwd) {
-  const dir = join(cwd, "memory/handovers-archive");
+function handovers(cwd, avisos = null) {
+  const rel = "memory/handovers-archive";
+  const dir = join(cwd, rel);
   if (!existsSync(dir)) return [];
+  try {
+    resolveInside(cwd, rel);
+  } catch (e) {
+    if (avisos) avisos.push(`Lectura omitida de ${rel}/: ${e.message}`);
+    return [];
+  }
   const day = (f) => f.slice(9, 19);
   return readdirSync(dir).filter((f) => /^HANDOVER-.*\.md$/.test(f))
     .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs }))
@@ -54,13 +104,20 @@ function handovers(cwd) {
 // ── start ───────────────────────────────────────────────────────────────────
 
 export function startBrief(cwd) {
-  const lock = readLock(cwd);
+  let lock;
+  try {
+    lock = readLock(cwd);
+  } catch (e) {
+    // Es un hook de sesión: si el lock está roto, se dice y no se vuelca una traza
+    return `═══ tk start: ${basename(cwd)} ═══\nAviso: ${e.message}`;
+  }
   if (!lock) return null; // no es un proyecto del toolkit: el hook no dice nada
-  const agents = read(join(cwd, "AGENTS.md"));
+  const avisos = [];
+  const agents = readInside(cwd, "AGENTS.md", avisos);
   const desc = agents.match(/## Este proyecto\n([^\n]+)/)?.[1]?.trim();
-  const items = openItems(read(join(cwd, "memory/pending.md")));
-  const lesson = lastLesson(read(join(cwd, "memory/lessons.md")).split("\n").slice(3).join("\n"));
-  const ho = handovers(cwd).at(-1);
+  const items = openItems(readInside(cwd, "memory/pending.md", avisos));
+  const lesson = lastLesson(readInside(cwd, "memory/lessons.md", avisos).split("\n").slice(3).join("\n"));
+  const ho = handovers(cwd, avisos).at(-1);
   const pendingSkills = (lock.skills ?? []).filter((s) => s.estado === "pendiente").length;
 
   const L = [`═══ tk start: ${basename(cwd)} ═══`];
@@ -78,6 +135,7 @@ export function startBrief(cwd) {
   }
   if (pendingSkills) L.push(`Skills pendientes de instalar: ${pendingSkills} (ver memory/pending.md)`);
   L.push("Al terminar con cambios: skill `cierre` (usa `tk close`).");
+  for (const a of avisos) L.push(`Aviso: ${a}`);
   return L.join("\n");
 }
 
@@ -100,9 +158,9 @@ export function prunePending(memDir, today, { cwd = dirname(memDir) } = {}) {
   let body = moved.join("");
   if (!body.endsWith("\n")) body += "\n";
   const stamp = `\n<!-- archivado ${today} desde pending.md -->\n\n`;
-  if (existsSync(archive)) appendFileSync(archive, stamp + body);
-  else writeFileSync(archive, ARCHIVE_HEAD + stamp + body);
-  writeFileSync(pendingDest, (intro + keep.join("")).replace(/\n+$/, "") + "\n");
+  if (existsSync(archive)) writeAtomic(archive, readFileSync(archive, "utf8") + stamp + body);
+  else writeAtomic(archive, ARCHIVE_HEAD + stamp + body);
+  writeAtomic(pendingDest, (intro + keep.join("")).replace(/\n+$/, "") + "\n");
   return moved.map((s) => s.split("\n", 1)[0]);
 }
 
@@ -122,13 +180,18 @@ const CON_DATOS_PERSONALES = ["auth", "email", "pagos", "datos", "agentes-ia"];
 
 export function checklist(cwd, lock) {
   const out = [];
-  const tracked = (git(cwd, ["ls-files"]) ?? "").split("\n");
-  const envs = tracked.filter((f) => /(^|\/)\.env($|\.)/.test(f) && !f.endsWith(".env.example"));
-  out.push(envs.length ? { ok: false, text: `Ficheros .env en git: ${envs.join(", ")}. Sácalos y rota lo que contengan.` } : { ok: true, text: "Ningún .env en git" });
+  const trackedRaw = git(cwd, ["ls-files"]);
+  if (trackedRaw === null) {
+    out.push({ ok: false, text: "No se pudo comprobar con git si hay .env en el repo: `git ls-files` falló. Revísalo a mano." });
+  } else {
+    const tracked = trackedRaw.split("\n");
+    const envs = tracked.filter((f) => /(^|\/)\.env($|\.)/.test(f) && !f.endsWith(".env.example"));
+    out.push(envs.length ? { ok: false, text: `Ficheros .env en git: ${envs.join(", ")}. Sácalos y rota lo que contengan.` } : { ok: true, text: "Ningún .env en git" });
+  }
 
   let deps = [];
   try {
-    const pkg = JSON.parse(read(join(cwd, "package.json")) || "{}");
+    const pkg = JSON.parse(readInside(cwd, "package.json") || "{}");
     deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
   } catch { /* package.json roto: no se comprueba */ }
   const active = new Set(lock.modulos);
@@ -153,21 +216,29 @@ const slugify = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").
 
 function changesSinceLastClose(cwd) {
   // El último cierre es el último commit que trajo un handover (no el .gitkeep de la carpeta)
-  const base = git(cwd, ["log", "-1", "--format=%H", "--", "memory/handovers-archive/HANDOVER-*.md"]) || null;
-  const range = base ? [`${base}..HEAD`] : [];
-  const commits = (git(cwd, ["log", "--format=%h %s", ...range]) ?? "").split("\n").filter(Boolean);
-  const stat = git(cwd, ["diff", "--stat", ...(base ? [base] : [])]) ?? "";
-  const status = (git(cwd, ["status", "--porcelain"]) ?? "").split("\n").filter(Boolean)
+  const base = git(cwd, ["log", "-1", "--format=%H", "--", "memory/handovers-archive/HANDOVER-*.md"]);
+  const commitsRaw = git(cwd, ["log", "--format=%h %s", ...(base ? [`${base}..HEAD`] : [])]);
+  const stat = git(cwd, ["diff", "--stat", ...(base ? [base] : [])]);
+  const statusRaw = git(cwd, ["status", "--porcelain"]);
+  // Un fallo de git no es «no hay cambios»: se devuelve marcado para que close aborte con aviso
+  if (base === null || commitsRaw === null || stat === null || statusRaw === null) {
+    return { gitError: true, base: null, commits: [], stat: "", status: [] };
+  }
+  const commits = commitsRaw.split("\n").filter(Boolean);
+  const status = statusRaw.split("\n").filter(Boolean)
     .filter((l) => !l.slice(3).startsWith("memory/"));
-  return { base, commits, stat, status };
+  return { gitError: false, base: base || null, commits, stat, status };
 }
 
 export function close(cwd, { slug = undefined, today, log = console.log }) {
   const lock = readLock(cwd);
   if (!lock) throw new Error("No hay toolkit.lock.json: no es un proyecto del toolkit. Usa la skill cierre a mano.");
   const memDir = join(cwd, "memory");
-  const existing = handovers(cwd).find((f) => read(join(memDir, "handovers-archive", f)).includes(HUECO));
+  const existing = handovers(cwd).find((f) => readInside(cwd, `memory/handovers-archive/${f}`).includes(HUECO));
   const ch = changesSinceLastClose(cwd);
+  if (ch.gitError) {
+    throw new Error("No se pudo comprobar con git qué cambió desde el último cierre (`git log` / `git status` fallaron en este directorio). No se escribe nada: revisa que sea un repo git sano.");
+  }
 
   if (!existing && !ch.commits.length && !ch.status.length) {
     log("Nada que cerrar: sin commits ni cambios desde el último cierre. No se escribe nada.");
@@ -193,11 +264,11 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
       "",
     ].join("\n");
     mkdirSync(resolveInside(cwd, "memory/handovers-archive"), { recursive: true });
-    writeFileSync(resolveInside(cwd, `memory/handovers-archive/${file}`), body);
+    writeAtomic(resolveInside(cwd, `memory/handovers-archive/${file}`), body);
     const idx = resolveInside(cwd, "memory/MEMORY.md");
     const line = `- [Handover ${today}: ${s}](handovers-archive/${file}) - ${HUECO}`;
-    const text = read(idx);
-    writeFileSync(idx, text.replace(/\n*$/, "\n") + line + "\n");
+    const text = readInside(cwd, "memory/MEMORY.md");
+    writeAtomic(idx, text.replace(/\n*$/, "\n") + line + "\n");
     log(`+ memory/handovers-archive/${file}`);
     log("+ línea en memory/MEMORY.md");
   } else {
@@ -221,8 +292,8 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
 export function commitClose(cwd, { today, log = console.log }) {
   const memDir = join(cwd, "memory");
   const pend = [];
-  for (const f of handovers(cwd)) if (read(join(memDir, "handovers-archive", f)).includes(HUECO)) pend.push(`memory/handovers-archive/${f}`);
-  if (read(join(memDir, "MEMORY.md")).includes(HUECO)) pend.push("memory/MEMORY.md");
+  for (const f of handovers(cwd)) if (readInside(cwd, `memory/handovers-archive/${f}`).includes(HUECO)) pend.push(`memory/handovers-archive/${f}`);
+  if (readInside(cwd, "memory/MEMORY.md").includes(HUECO)) pend.push("memory/MEMORY.md");
   if (pend.length) throw new Error(`Quedan huecos sin rellenar (${HUECO}) en: ${pend.join(", ")}`);
   const moved = prunePending(memDir, today, { cwd });
   if (moved.length) log(`~ pending.md: ${moved.length} sección(es) archivada(s)`);
