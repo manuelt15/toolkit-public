@@ -5,6 +5,7 @@ import { checkDesignFile } from "./design.mjs";
 import { resolveModules } from "./plan.mjs";
 import { skillChoices, resolveSkills, today } from "./new.mjs";
 import { chooseMany } from "./selector.mjs";
+import { formatPlan, consentChoices } from "./external-cli.mjs";
 
 const cut = (s, n = 70) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
@@ -163,10 +164,25 @@ export async function confirmApply(summary) {
   return ask(await p.confirm({ message: "¿Aplicar?", initialValue: true }));
 }
 
-export function showManualInstalls(steps) {
-  const run = steps.filter((s) => s.kind === "run");
-  if (!run.length) return;
-  p.log.info(`Skills de terceros: tk no ejecuta sus comandos. Instálalas tú, cuando quieras (a mano; tk no ha verificado ese contenido):\n${run.map((s) => `  ${s.text}${s.aviso ? `\n    aviso: ${s.aviso}` : ""}`).join("\n")}\nQuedan apuntadas en memory/pending.md.`);
+// Plan completo de lo externo, antes de preguntar nada: origen, commit, huella, destino, aviso y comando exacto.
+// `consent` solo se pasa cuando ya viene decidido con --install.
+export function showPlan(steps, consent = undefined) {
+  const lines = formatPlan(steps, { consent });
+  if (lines.length) p.note(lines.join("\n"), "Skills de terceros");
+}
+
+/**
+ * Pregunta qué instalaciones de terceros se autorizan. Ninguno es el valor inicial. Si no hay ninguna que tk
+ * pueda instalar (ninguna con revisión aprobada), no pregunta: no hay nada que autorizar.
+ * @returns {Promise<string>}
+ */
+export async function askConsent(steps) {
+  const { options, initialValue, askable } = consentChoices(steps);
+  if (!askable) {
+    if (steps.some((s) => s.kind === "run")) p.log.info("Ninguna skill de terceros tiene todavía una revisión aprobada en esta versión de tk: no hay nada que autorizar. Quedan apuntadas en memory/pending.md.");
+    return "ninguno";
+  }
+  return ask(await p.select({ message: "¿Qué instalaciones de terceros autorizas?", options, initialValue }));
 }
 
 export const outro = (msg) => p.outro(msg);

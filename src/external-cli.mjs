@@ -1,0 +1,190 @@
+// Lo que ve y decide el usuario al instalar skills externas (tk new, wizard, tk skills add):
+// el plan antes de ejecutar nada, el valor de --install, la ejecución con informe y el inventario.
+// No lanza procesos por su cuenta: todo pasa por runApproved (src/external.mjs), que reconstruye los
+// argumentos desde el catálogo aprobado y exige consentimiento.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { CONSENTS, consentAllows, runApproved, summarizeResults, exitCodeFor, knownAgents } from "./external.mjs";
+import { SKILLS_VERSION } from "./external-stage.mjs";
+import { readLockFile, writeLockAtomic, installedLockEntry, updateExternalPending, pendingInstallLine } from "./project.mjs";
+
+const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", "hermes-agent": "Hermes" };
+const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+
+/** Comando seguro de tk para reintentar una externa (el permiso lo da quien lo escribe). */
+export const retryCommand = (step) => `tk skills add ${step.id} --install ${step.scope === "global" ? "todos" : "proyecto"}`;
+
+/**
+ * Valor de --install. Sin él, "ninguno": ni --yes ni ninguna otra bandera conceden permiso de instalar.
+ * @returns {{ ok: boolean, consent: string, explicit: boolean, message: string }}
+ */
+export function parseInstall(value) {
+  if (value === undefined) return { ok: true, consent: "ninguno", explicit: false, message: "" };
+  if (typeof value === "string" && CONSENTS.includes(value)) return { ok: true, consent: value, explicit: true, message: "" };
+  return { ok: false, consent: "ninguno", explicit: false, message: `--install: ${CONSENTS.join(" | ")} (recibido ${JSON.stringify(value)})` };
+}
+
+/** Una línea para decir con qué permiso se actúa: sale siempre, también cuando es "ninguno". */
+export const describeConsent = (p) => (p.consent === "ninguno"
+  ? `Instalaciones de terceros: ninguna autorizada${p.explicit ? "" : " (sin --install; --yes no concede permiso de instalar)"}`
+  : `Instalaciones de terceros: autorizadas con --install ${p.consent}`);
+
+/** Aviso cuando hay skills externas pero ningún agente conocido: no se inventan agentes ni se actúa en silencio. */
+export function noAgentsNote(catalog, skills, agents) {
+  const hay = skills.some((s) => catalog.skills[s.id]?.origen === "externa" && !s.usarGlobal);
+  if (!hay || knownAgents(agents).length) return null;
+  return "! No se ha detectado ningún agente (Claude Code, Codex o Hermes) en esta máquina: tk no instala ni apunta skills externas sin un agente que las use. Instala tu agente y repite, o añádelas luego con tk skills add <id>.";
+}
+
+/** Opciones de la pregunta de consentimiento. Ninguno es el valor inicial: elegir instalar es un acto. */
+export function consentChoices(steps) {
+  const auto = steps.filter((s) => s.kind === "run" && s.pinned);
+  const n = (f) => auto.filter(f).length;
+  const options = [
+    { value: "todos", label: "Todos, incluidas las globales", hint: `${auto.length} skill(s); las globales quedan en tu máquina y las verán otros proyectos` },
+    { value: "proyecto", label: "Solo las del proyecto", hint: `${n((s) => s.scope === "proyecto")} skill(s)` },
+    { value: "obligatorios", label: "Solo las obligatorias del proyecto", hint: `${n((s) => s.scope === "proyecto" && s.obligatoria)} skill(s)` },
+    { value: "ninguno", label: "Ninguna", hint: "no se descarga ni se ejecuta nada de terceros" },
+  ];
+  return { options, initialValue: "ninguno", askable: auto.length > 0 };
+}
+
+/**
+ * El plan: lo que tk va a ejecutar (o no) con origen, revisión, huella, destino y comando exacto.
+ * Los avisos del catálogo salen antes del comando. Solo texto: no escribe ni ejecuta nada.
+ * @param {any[]} steps  resultado de externalSteps
+ * @param {{ consent?: string }} [o]  con `consent`, cada skill dice si ese valor la autoriza
+ * @returns {string[]}
+ */
+export function formatPlan(steps, { consent } = {}) {
+  const lines = [];
+  const auto = steps.filter((s) => s.kind === "run" && s.pinned);
+  const sinFijar = steps.filter((s) => s.kind === "run" && !s.pinned);
+  const manual = steps.filter((s) => s.kind === "manual");
+  const reused = steps.filter((s) => s.kind === "reused");
+
+  if (auto.length) {
+    lines.push("Skills externas que tk puede instalar y verificar");
+    lines.push(`  tk las descarga con el instalador skills@${SKILLS_VERSION} que viaja con tk, en una carpeta temporal, y solo las activa`);
+    lines.push("  si el origen, la revisión y el contenido coinciden con el catálogo aprobado. No es un aislamiento absoluto del sistema.");
+    lines.push("  El agente `codex` del comando es solo el formato de preparación: no hace falta tener Codex.");
+    for (const s of auto) {
+      lines.push("");
+      lines.push(`  ${s.id} · ${s.scope === "global" ? "máquina (global)" : "proyecto"} · ${s.nivel}`);
+      lines.push(`    Origen: ${s.repo}`);
+      lines.push(`    Revisión aprobada: ${s.revision}`);
+      lines.push(`    Integridad: ${String(s.integridad).slice(0, "sha256-v1-".length + 16)}…`);
+      lines.push(`    Destino: ${s.scope === "global" ? "~/.agents/skills/" : ".agents/skills/"}${s.id}`);
+      if (s.scope === "global") lines.push("    Esta instalación quedará en tu máquina y podrán verla otros proyectos.");
+      lines.push(`    Agentes: ${s.agents.map((a) => AGENT_NAMES[a] ?? a).join(", ") || "ninguno detectado (queda solo la copia canónica)"}`);
+      if (s.aviso) lines.push(`  ! aviso de ${s.id}: ${s.aviso}`);
+      if (consent !== undefined) lines.push(`    Autorización: ${consentAllows(consent, s) ? `sí, con --install ${consent}` : `no (--install ${consent}); no se ejecutará`}`);
+      lines.push("    Ejecutará en una carpeta temporal:");
+      lines.push(`      ${s.text}`);
+    }
+  }
+  if (sinFijar.length) {
+    if (lines.length) lines.push("");
+    lines.push("Sin revisión aprobada en esta versión de tk (tk no las ejecuta; instálalas a mano si las quieres)");
+    for (const s of sinFijar) {
+      if (s.aviso) lines.push(`  ! aviso de ${s.id}: ${s.aviso}`);
+      lines.push(`  · instalación manual (tk no la ejecuta ni ha verificado ese contenido): ${s.text}`);
+    }
+  }
+  if (manual.length) {
+    if (lines.length) lines.push("");
+    lines.push("Pasos manuales (tk no los ejecutará)");
+    for (const m of manual) {
+      lines.push(`  · paso manual: ${m.text}`);
+      if (m.motivo) lines.push(`    motivo: ${m.motivo}`);
+    }
+  }
+  if (reused.length) {
+    if (lines.length) lines.push("");
+    for (const r of reused) lines.push(`  = ${r.id}: ya está en la máquina (global); tk no la instala ni la actualiza`);
+  }
+  return lines;
+}
+
+/** Resumen final con cantidades derivadas de los resultados, nunca del plan. */
+export function summaryLines(steps, results, { dryRun = false } = {}) {
+  const c = { verified: 0, reused: 0, sinFijar: 0, consentimiento: 0, dryRun: 0, manual: 0, failed: 0, conflict: 0 };
+  results.forEach((r, i) => {
+    const pinned = steps[i]?.pinned === true;
+    if (r.status === "skipped") c[!pinned ? "sinFijar" : dryRun ? "dryRun" : "consentimiento"]++;
+    else c[r.status]++;
+  });
+  const out = [dryRun ? "Resumen (dry-run: no se ha ejecutado ni escrito nada)" : "Resumen"];
+  out.push(`  Instaladas y verificadas: ${c.verified}`);
+  out.push(`  Reutilizadas: ${c.reused}`);
+  out.push(`  Sin fijar en el catálogo (instalación manual): ${c.sinFijar}`);
+  out.push(dryRun ? `  No ejecutadas (dry-run) y sujetas a permiso: ${c.dryRun}` : `  Pendientes por consentimiento: ${c.consentimiento}`);
+  out.push(`  Pasos manuales: ${c.manual}`);
+  out.push(`  Fallidas: ${c.failed}`);
+  out.push(`  Conflictos: ${c.conflict}`);
+  return out;
+}
+
+export const pendienteEntry = (cat) => ({ id: cat.id, scope: cat.scope, origen: "externa", nivel: cat.nivel, repo: cat.repo, estado: "pendiente", revision: null, hash: null, instalado: null });
+export const upsertSkill = (lock, entry) => {
+  const skills = lock.skills ?? [];
+  const i = skills.findIndex((x) => x.id === entry.id);
+  lock.skills = i >= 0 ? skills.map((x, j) => (j === i ? entry : x)) : [...skills, entry]; // en su sitio: el lock conserva su orden
+};
+const upsert = upsertSkill;
+
+/**
+ * Ejecuta lo autorizado, informa de cada paso y deja el inventario (toolkit.lock.json y pending.md) con el
+ * resultado final. El plan ya se ha enseñado antes (formatPlan); aquí solo se ejecuta y se resume.
+ * @returns {{ results: any[], summary: any, code: number }}
+ */
+export function installExternals({ steps, catalog, cwd, home, consent = "ninguno", dryRun = false, reinstall = false, runner = undefined, log = /** @type {(l: string) => void} */ (() => {}), now = undefined }) {
+  const installer = `skills@${SKILLS_VERSION}`;
+  const hasLock = existsSync(join(cwd, "toolkit.lock.json"));
+  // Se llama con la skill ya activada y verificada: si no se puede guardar, runApproved la revierte
+  const persist = (result) => {
+    const lock = readLockFile(cwd);
+    upsert(lock, installedLockEntry(catalog.skills[result.id], result, installer));
+    writeLockAtomic(cwd, lock);
+  };
+  const results = runApproved(steps, { catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, persist: dryRun ? undefined : persist });
+
+  if (!dryRun && hasLock) {
+    const lock = readLockFile(cwd);
+    const drop = [], add = [];
+    let changed = false;
+    steps.forEach((step, i) => {
+      const r = results[i];
+      const cat = catalog.skills[step.id];
+      const prev = lock.skills.find((x) => x.id === step.id);
+      if (step.kind === "manual") {
+        if (!prev) { upsert(lock, pendienteEntry(cat)); changed = true; }
+        add.push(`- Paso manual: ${step.text}`);
+        return;
+      }
+      if (step.kind !== "run") return;
+      if (r.status === "verified") { drop.push(step.id); return; }
+      if (r.status === "reused") {
+        // Contenido idéntico al aprobado: se anota la coincidencia, no una instalación ni una procedencia que no consta
+        if (!(prev?.estado === "instalada" && prev.hash === r.hash)) {
+          upsert(lock, { ...(prev ?? pendienteEntry(cat)), estado: cat.scope === "global" ? "global" : "instalada", hash: r.hash, coincide: true });
+          changed = true;
+        }
+        drop.push(step.id);
+        return;
+      }
+      if (prev?.estado === "instalada") return; // una reinstalación que no se hizo deja el registro anterior intacto
+      if (!prev) { upsert(lock, pendienteEntry(cat)); changed = true; }
+      if (r.status === "skipped") add.push(pendingInstallLine(step.id, step.pinned ? retryCommand(step) : step.text, step.pinned));
+      else if (r.status === "failed") add.push(`- Reintentar la skill \`${step.id}\`: ${oneLine(r.reason)} (\`${retryCommand(step)}\`)`);
+      else add.push(`- Revisar la skill \`${step.id}\`: ${oneLine(r.reason)}`);
+    });
+    if (changed) writeLockAtomic(cwd, lock);
+    updateExternalPending(cwd, { drop, add });
+  }
+
+  for (const l of summaryLines(steps, results, { dryRun })) log(l);
+  for (const r of results) for (const n of r.notes ?? []) log(`  · ${r.id}: ${n}`);
+  for (const r of results) if (r.status === "verified" && r.previous) log(`  · ${r.id}: la copia anterior se conserva fuera de las rutas de los agentes (${r.previous}).`);
+  return { results, summary: summarizeResults(results), code: exitCodeFor(results) };
+}

@@ -10,7 +10,7 @@ const AGENTS = {
 };
 
 // Carpetas donde viven las skills globales de cada agente
-const SKILL_DIRS = [".claude/skills", ".agents/skills", ".codex/skills"];
+const SKILL_DIRS = [".claude/skills", ".agents/skills", ".codex/skills", ".hermes/skills"];
 
 const IGNORABLE = new Set([".DS_Store", ".git"]);
 

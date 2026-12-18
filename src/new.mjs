@@ -3,9 +3,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { planSkills, resolveModules } from "./plan.mjs";
-import { buildOps, applyOps, hashDir } from "./project.mjs";
+import { buildOps, applyOps, hashDir, readLockFile } from "./project.mjs";
 import { globalSkillDir } from "./detect.mjs";
-import { externalSteps, runApproved } from "./external.mjs";
+import { externalSteps } from "./external.mjs";
+import { validateExternalEntry, hashExternalDirV1 } from "./external-integrity.mjs";
+import { formatPlan, installExternals, retryCommand, noAgentsNote } from "./external-cli.mjs";
+import { refreshAgentsPublic } from "./maintain.mjs";
 
 export const today = () => new Date().toISOString().slice(0, 10);
 const stampNow = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
@@ -65,15 +68,27 @@ export function configFromFlags(catalog, flags, detected, identity) {
   };
 }
 
-/** Escribe el proyecto. `consent` ya no ejecuta nada: tk deja las externas como instalación manual.
- * `runner` se inyecta en los tests. */
-export function execute(config, catalog, { cwd, root, version, tkBin, home = undefined, globalSkills = {}, dryRun, consent = "ninguno", runner = undefined, log = console.log }) {
+/** Escribe el proyecto y, con permiso, instala las externas aprobadas. Orden: 1) enseña el plan (con avisos
+ * y comandos), 2) escribe los ficheros con todas las externas pendientes, 3) ejecuta lo autorizado con
+ * informe por skill, 4) deja lock, pending.md y AGENTS.md con el resultado final. `consent` es el valor de
+ * --install (por defecto "ninguno": ni --yes ni nada más concede permiso). `runner` se inyecta en los tests.
+ * @returns {{ steps: any[], manual: string[], results: any[], code: number }} */
+export function execute(config, catalog, { cwd, root, version, tkBin, home = undefined, globalSkills = {}, dryRun, consent = "ninguno", reinstall = false, runner = undefined, now = undefined, planShown = false, log = console.log }) {
   const steps = externalSteps(catalog, config.skills, config.agents);
   const stamp = stampNow();
 
+  // Lo primero que ve el usuario, antes de escribir o ejecutar nada: qué se va a instalar y con qué comando
+  if (!planShown) {
+    const plan = formatPlan(steps, { consent });
+    const sinAgentes = noAgentsNote(catalog, config.skills, config.agents);
+    if (sinAgentes) plan.push(sinAgentes);
+    if (plan.length) log(plan.join("\n"));
+  }
+
   // Las skills globales ya están en la máquina: tk no las instala, pero anota qué copia hay
   // (commit del lock de `npx skills` si lo trae, y hash del contenido) para que el lock sirva
-  // para auditar. Las propias, lo que reparte esta versión del toolkit.
+  // para auditar. Las propias, lo que reparte esta versión del toolkit. Una externa cuya copia coincide
+  // con el contenido aprobado se anota con la huella completa y sin procedencia: coincide, no es de tk.
   const annotateGlobals = () => {
     for (const s of config.skills) {
       if (s.scope !== "global") continue;
@@ -82,6 +97,12 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
       s.revision = globalSkills[s.id]?.commit ?? s.revision ?? null;
       const dir = globalSkillDir(home, s.id);
       s.hash = dir ? hashDir(dir) : null;
+      if (dir && validateExternalEntry(c, { strict: true }).complete) {
+        try {
+          const full = hashExternalDirV1(dir);
+          if (full === c.integridad) { s.hash = full; s.revision = null; s.coincide = true; }
+        } catch { /* árbol no admitido: queda la anotación de lo observado */ }
+      }
     }
   };
 
@@ -91,14 +112,15 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
     if (c.origen !== "externa") continue;
     s.estado = s.usarGlobal ? "global" : "pendiente";
     const step = steps.find((x) => x.id === s.id && x.kind === "run");
-    s.comando = step?.text ?? null;
+    s.pinned = step?.pinned === true;
+    s.comando = step ? (step.pinned ? retryCommand(step) : step.text) : null;
   }
   config.manual = steps.filter((x) => x.kind === "manual").map((x) => x.text);
   annotateGlobals();
   const report = applyOps(cwd, buildOps(config, catalog, { root, version, tkBin }), { dryRun, stamp });
   log(report.join("\n"));
 
-  // 2. git init e identidad (antes de las externas: así `npx skills` ve un proyecto)
+  // 2. git init e identidad (antes de las externas: así el proyecto ya es un repo)
   if (!dryRun) {
     if (!existsSync(join(cwd, ".git"))) execFileSync("git", ["init", "-q", "-b", "main"], { cwd });
     if (config.identity) {
@@ -108,16 +130,10 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
   }
   log(`  ${dryRun ? "·" : "+"} git: ${config.identity ? `identidad ${config.identity.label} (${config.identityReason})` : "sin fijar identidad (queda en pending.md)"}`);
 
-  // 3. tk no ejecuta instaladores de terceros: cada externa queda como instalación manual
-  // (lock "pendiente" + línea en pending.md). Solo corre lo que installApproved apruebe (hoy, nada).
-  const manual = steps.filter((s) => s.kind === "manual");
-  const run = steps.filter((x) => x.kind === "run");
-  for (const s of run.filter((x) => x.aviso)) log(`  ! aviso de ${s.id}: ${s.aviso}`);
-  if (!dryRun) runApproved(steps, { cwd, runner });
-  if (run.length && consent !== "ninguno") log("  ! --install ya no ejecuta instaladores de terceros: instálalos a mano.");
-  for (const s of run) log(`  · instalación manual (tk no la ejecuta ni ha verificado ese contenido): ${s.text}`);
-  for (const m of manual) log(`  · paso manual: ${m.text}`);
-  return { steps, manual };
+  // 3. Externas: solo lo aprobado en el catálogo y autorizado con --install; un resultado por paso
+  const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now });
+  if (!dryRun) { const warn = refreshAgentsPublic(cwd, readLockFile(cwd), catalog, version); if (warn) log(`  ! ${warn}`); }
+  return { steps, manual: config.manual, results: out.results, code: out.code };
 }
 
 export function folderIsSafe(cwd) {

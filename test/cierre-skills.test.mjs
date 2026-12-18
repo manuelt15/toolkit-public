@@ -1,5 +1,6 @@
-// TP-1218-D: skills de terceros. tk no ejecuta instaladores que descargan contenido ajeno,
-// `skills remove` no desinstala globales y doctor no da por verificado lo que no tiene huella.
+// TP-1218-D / 2A-B: skills de terceros. Solo se ejecuta lo que el catálogo aprueba (revisión e integridad
+// completas) y con --install; sin pins, nada llega al runner. `skills remove` no desinstala globales ni
+// lanza procesos, y doctor no da por verificado lo que no tiene huella completa.
 // Todo con runner inyectado: ningún test sale a la red ni ejecuta nada.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,11 +20,8 @@ const quiet = () => {};
 const AGENTES = ["claude-code", "codex", "hermes-agent"];
 const MAINT = { catalog, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk" };
 
-// Un instalador que descarga contenido de terceros no puede llegar al runner.
-const sinInstaladores = (argv) => {
-  if (argv.includes("skills") && argv.includes("add")) assert.fail(`tk ejecutó un instalador: ${argv.join(" ")}`);
-  return true;
-};
+// Un instalador de contenido de terceros no puede llegar al runner: el runner recibe la especificación del proceso
+const sinInstaladores = (spec) => assert.fail(`tk lanzó un proceso: ${JSON.stringify(spec?.argv ?? spec)}`);
 const config = () => configFromFlags(catalog,
   { preset: "landing", modules: ["testing"], options: {}, skills: ["tdd"], alsoInProject: [], description: "Web de prueba", design: { kind: "reference" } },
   { agents: AGENTES, globalSkills: {} }, { chosen: null });
@@ -35,7 +33,7 @@ const marcar = (cwd, id, cambios) => ponLock(cwd, (l) => Object.assign(l.skills.
 
 // ── fase 1: tk no ejecuta instaladores de terceros ───────────────────────────
 
-test("tk new no ejecuta npx skills add con ningún consentimiento y deja cada externa como instalación manual", () => {
+test("tk new con el catálogo actual (sin pins): ninguna llega al runner con ningún permiso y cada externa queda como instalación manual", () => {
   for (const consent of ["todos", "proyecto", "obligatorios", "ninguno"]) {
     const cwd = tmp(), lines = [];
     montar(cwd, { consent, runner: sinInstaladores, log: (l) => lines.push(l) });
@@ -46,6 +44,7 @@ test("tk new no ejecuta npx skills add con ningún consentimiento y deja cada ex
     const pending = readFileSync(join(cwd, "memory/pending.md"), "utf8");
     assert.match(pending, /Instalar la skill `tdd`: `npx skills add mattpocock\/skills --skill tdd .*` \(a mano; tk no ha verificado ese contenido\)/, consent);
     assert.match(lines.join("\n"), /instalación manual.*npx skills add mattpocock\/skills --skill tdd/, consent);
+    assert.match(lines.join("\n"), /Sin fijar en el catálogo \(instalación manual\): 10\n/, consent);
   }
 });
 
@@ -56,10 +55,10 @@ test("tk new --dry-run tampoco ejecuta nada y muestra el comando como manual", (
   assert.doesNotMatch(lines.join("\n"), /ejecutaría/);
 });
 
-test("tk skills add no ejecuta npx skills add, ni con consentimiento, y deja la externa pendiente con su línea manual", () => {
+test("tk skills add con el catálogo actual: ni con --install todos llega al runner; queda pendiente con su línea manual", () => {
   const cwd = tmp(), lines = [];
   montar(cwd, { runner: sinInstaladores });
-  addSkill(cwd, "emil-design-eng", { ...MAINT, consent: true, runner: sinInstaladores, log: (l) => lines.push(l) });
+  addSkill(cwd, "emil-design-eng", { ...MAINT, consent: "todos", runner: sinInstaladores, log: (l) => lines.push(l) });
   const e = entrada(cwd, "emil-design-eng");
   assert.equal(e.estado, "pendiente");
   assert.equal(e.revision, null);
@@ -87,65 +86,74 @@ test("el runner por defecto se niega a ejecutar bajo node --test, aunque un muta
   assert.throws(() => runSteps([paso], { cwd: tmp() }), /no ejecuta instaladores bajo los tests/);
 });
 
-// ── wizard: ya no pregunta si ejecutar, informa de los comandos manuales ─────
+// ── wizard: enseña el plan y pregunta con Ninguno de inicio ──────────────────
 
-test("el wizard lista los comandos manuales con su advertencia y no pregunta si ejecutarlos", () => {
-  const steps = externalSteps(catalog, [{ id: "tdd" }, { id: "grill-me" }], AGENTES);
+const capturar = async (f) => {
   const salida = [];
   const escribir = process.stdout.write;
   process.stdout.write = (t) => { salida.push(String(t)); return true; };
-  try { wizard.showManualInstalls(steps); } finally { process.stdout.write = escribir; }
-  const out = salida.join("");
+  try { await f(); } finally { process.stdout.write = escribir; }
+  return salida.join("");
+};
+
+test("el wizard enseña el plan (comando y advertencia) y ya no ofrece una vía de solo-manual", async () => {
+  const steps = externalSteps(catalog, [{ id: "tdd" }, { id: "grill-me" }], AGENTES);
+  const out = await capturar(() => wizard.showPlan(steps));
   assert.match(out, /npx skills add mattpocock\/skills --skill tdd/);
   assert.match(out, /npx skills add mattpocock\/skills --skill grill-me -g/);
-  assert.match(out, /\(a mano; tk no ha verificado ese contenido\)/);
+  assert.match(out, /tk no la ejecuta ni ha verificado ese contenido/);
   assert.doesNotMatch(out, /Ejecuto/);
-  assert.equal("askConsent" in wizard, false, "la pregunta de consentimiento ya no existe");
+  assert.equal("showManualInstalls" in wizard, false);
+  assert.equal(typeof wizard.askConsent, "function");
+});
+
+test("el wizard no pregunta nada si ninguna skill tiene revisión aprobada: no hay nada que autorizar y devuelve ninguno", async () => {
+  const steps = externalSteps(catalog, [{ id: "tdd" }, { id: "grill-me" }], AGENTES);
+  let v;
+  const out = await capturar(async () => { v = await wizard.askConsent(steps); });
+  assert.equal(v, "ninguno");
+  assert.match(out, /no hay nada que autorizar/);
 });
 
 // ── 12-18-002: remove no desinstala globales ─────────────────────────────────
 
-const noGlobal = (ran) => (argv) => {
-  ran.push(argv.join(" "));
-  if (argv.includes("-g")) assert.fail(`se intentó desinstalar una global: ${argv.join(" ")}`);
-  return true;
-};
-
-test("skills remove de una global instalada no ejecuta nada con -g, la quita del lock y avisa de que sigue en la máquina", () => {
-  const cwd = tmp(), lines = [], ran = [];
+test("skills remove de una global instalada no ejecuta nada, la quita del lock y avisa de que sigue en la máquina", () => {
+  const cwd = tmp(), lines = [];
   montar(cwd, { runner: sinInstaladores });
   marcar(cwd, "humanizer", { estado: "instalada" });
-  const r = removeSkill(cwd, "humanizer", { ...MAINT, consent: true, runner: noGlobal(ran), log: (l) => lines.push(l) });
+  const r = removeSkill(cwd, "humanizer", { ...MAINT, consent: "todos", log: (l) => lines.push(l) });
   assert.equal(r.changed, true);
-  assert.deepEqual(ran, []);
   assert.equal(entrada(cwd, "humanizer"), undefined);
   assert.doesNotMatch(readFileSync(join(cwd, "AGENTS.md"), "utf8"), /`humanizer`/);
   assert.match(lines.join("\n"), /humanizer.*sigue instalada en la máquina/);
 });
 
 test("skills remove de una global reutilizada (estado global) tampoco ejecuta nada y avisa", () => {
-  const cwd = tmp(), lines = [], ran = [];
+  const cwd = tmp(), lines = [];
   montar(cwd, { runner: sinInstaladores });
   marcar(cwd, "grill-me", { estado: "global" });
-  removeSkill(cwd, "grill-me", { ...MAINT, consent: true, runner: noGlobal(ran), log: (l) => lines.push(l) });
-  assert.deepEqual(ran, []);
+  removeSkill(cwd, "grill-me", { ...MAINT, consent: "todos", log: (l) => lines.push(l) });
   assert.equal(entrada(cwd, "grill-me"), undefined);
   assert.match(lines.join("\n"), /grill-me.*sigue instalada en la máquina/);
 });
 
-test("skills remove de una externa local instalada se mantiene: con consentimiento ejecuta npx skills remove sin -g", () => {
-  const cwd = tmp(), ran = [];
+test("skills remove de una externa local de antes (sin huella de tk): no ejecuta npx ni borra su carpeta, solo la desvincula", () => {
+  const cwd = tmp(), lines = [];
   montar(cwd, { runner: sinInstaladores });
   marcar(cwd, "tdd", { estado: "instalada" });
-  removeSkill(cwd, "tdd", { ...MAINT, consent: true, runner: noGlobal(ran), log: quiet });
-  assert.deepEqual(ran, ["npx skills remove tdd -y"]);
+  mkdirSync(join(cwd, ".agents/skills/tdd"), { recursive: true });
+  writeFileSync(join(cwd, ".agents/skills/tdd/SKILL.md"), "de antes\n");
+  const r = removeSkill(cwd, "tdd", { ...MAINT, consent: "todos", log: (l) => lines.push(l) });
+  assert.equal(r.changed, true);
+  assert.equal(readFileSync(join(cwd, ".agents/skills/tdd/SKILL.md"), "utf8"), "de antes\n");
   assert.equal(entrada(cwd, "tdd"), undefined);
+  assert.match(lines.join("\n"), /tk no puede demostrar que \.agents\/skills\/tdd sea suya/);
 });
 
 test("skills remove sigue protegiendo las propias del flujo", () => {
   const cwd = tmp();
   montar(cwd, { runner: sinInstaladores });
-  assert.throws(() => removeSkill(cwd, "cierre", { ...MAINT, consent: true, runner: noGlobal([]), log: quiet }), /parte del flujo/);
+  assert.throws(() => removeSkill(cwd, "cierre", { ...MAINT, consent: "todos", log: quiet }), /parte del flujo/);
 });
 
 // ── 12-11-004, parte externa: doctor no da por verificado lo que no tiene huella ─

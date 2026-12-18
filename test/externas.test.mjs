@@ -1,5 +1,5 @@
-// El lock no da por verificada una externa sin huella. tk ya no instala externas (ver
-// cierre-skills.test.mjs), así que solo queda el diagnóstico de locks de antes.
+// Locks de antes y de ahora: una externa sin huella completa nunca sale en verde, y solo una huella completa de
+// una copia intacta se comprueba. tk ya instala externas aprobadas (ver external-cli.test.mjs): aquí, el diagnóstico.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configFromFlags, execute } from "../src/new.mjs";
 import { doctor } from "../src/maintain.mjs";
+import { hashExternalDirV1 } from "../src/external-integrity.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
@@ -20,7 +21,7 @@ const montar = (cwd) => execute(configFromFlags(catalog,
   { agents: ["claude-code", "codex", "hermes-agent"], globalSkills: {} }, { chosen: null }),
   catalog, { cwd, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk", dryRun: false, log: quiet });
 
-test("doctor avisa de una externa instalada sin huella (lock antiguo), tenga o no revisión, y calla si la huella está", () => {
+test("doctor avisa de una externa instalada sin huella (lock antiguo), con huella abreviada o sin aprobación, y solo la huella completa de una copia intacta quita el aviso de huella", () => {
   const cwd = tmp();
   montar(cwd);
   const p = join(cwd, "toolkit.lock.json");
@@ -43,5 +44,13 @@ test("doctor avisa de una externa instalada sin huella (lock antiguo), tenga o n
 
   tdd.hash = "sha256-0123456789abcdef";
   writeFileSync(p, JSON.stringify(lock));
-  assert.ok(!doctor(cwd, { catalog, root: ROOT, version: "0.0.0-test" }).warnings.some((w) => /tdd/.test(w)));
+  // Una huella abreviada tampoco es una huella: sigue sin ser verificable (aviso propio de integridad)
+  assert.ok(doctor(cwd, { catalog, root: ROOT, version: "0.0.0-test" }).warnings.some((w) => /Skill tdd: el lock anota una huella abreviada.*integridad no verificable/.test(w)));
+
+  // Con la huella completa de la copia que hay en disco, ya sin avisos de huella; con el catálogo real (sin pins) queda el de revisión no reconocida
+  tdd.hash = hashExternalDirV1(join(cwd, ".agents/skills/tdd"));
+  writeFileSync(p, JSON.stringify(lock));
+  const w = doctor(cwd, { catalog, root: ROOT, version: "0.0.0-test" }).warnings.filter((x) => /Skill tdd/.test(x));
+  assert.ok(!w.some((x) => /no verificable/.test(x)), w.join("\n"));
+  assert.ok(w.some((x) => /huella completa sin aprobación correspondiente.*revisión no reconocida/.test(x)), w.join("\n"));
 });

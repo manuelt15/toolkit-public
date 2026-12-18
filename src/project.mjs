@@ -93,6 +93,66 @@ export function agentsMd(config, catalog, version) {
   return L.join("\n") + "\n";
 }
 
+// Línea de memory/pending.md de una externa sin instalar. Con revisión aprobada, el reintento es el
+// comando seguro de tk (descarga, verifica y activa con permiso); sin ella, solo queda la vía manual.
+export function pendingInstallLine(id, comando, pinned) {
+  return pinned
+    ? `- Instalar la skill \`${id}\`: \`${comando}\` (tk la descarga, la verifica contra el catálogo aprobado y la activa; el permiso lo das tú con --install)`
+    : `- Instalar la skill \`${id}\`: \`${comando}\` (a mano; tk no ha verificado ese contenido)`;
+}
+
+const PENDING_ITEM = /^- (?:Instalar|Reintentar|Revisar) la skill `([^`]+)`/;
+
+/**
+ * Actualiza las líneas de skills externas de memory/pending.md: quita las de `drop` y sustituye por
+ * `add` las de la misma skill (o las añade). Las líneas que no son de externas no se tocan.
+ * @returns {boolean} true si escribió
+ */
+export function updateExternalPending(cwd, { drop = [], add = [] }) {
+  const p = resolveInside(cwd, "memory/pending.md");
+  if (!existsSync(p)) return false;
+  const before = readFileSync(p, "utf8");
+  const lines = before.split("\n");
+  const idOf = (l) => l.match(PENDING_ITEM)?.[1];
+  const dropIds = new Set(drop);
+  const nuevas = [];
+  for (const l of [...new Set(add)]) {
+    const id = idOf(l);
+    const i = id === undefined ? -1 : lines.findIndex((x) => idOf(x) === id);
+    if (i >= 0) { lines[i] = l; dropIds.delete(id); } // la línea de esa skill se sustituye donde estaba
+    else if (!lines.includes(l)) nuevas.push(l);
+  }
+  const kept = lines.filter((l) => !(idOf(l) !== undefined && dropIds.has(idOf(l))));
+  const i = kept.indexOf("## ⏳ Abierto");
+  const after = nuevas.length
+    ? (i >= 0 ? [...kept.slice(0, i + 1), ...nuevas, ...kept.slice(i + 1)] : [...kept, ...nuevas, ""]).join("\n")
+    : kept.join("\n");
+  if (after === before) return false;
+  writeFileSync(p, after);
+  return true;
+}
+
+// toolkit.lock.json: lectura y escritura atómica (temporal + renombrado, siempre dentro del proyecto).
+export function readLockFile(cwd) {
+  const p = join(cwd, "toolkit.lock.json");
+  if (!existsSync(p)) throw new Error("No hay toolkit.lock.json: este no es un proyecto montado con tk.");
+  return JSON.parse(readFileSync(p, "utf8"));
+}
+export function writeLockAtomic(cwd, lock) {
+  const p = resolveInside(cwd, "toolkit.lock.json");
+  const tmp = `${p}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(lock, null, 2) + "\n");
+  renameSync(tmp, p);
+}
+
+/** Registro de una externa activada y verificada por tk (8.1): sin rutas locales ni instrucciones ejecutables. */
+export function installedLockEntry(cat, result, installer) {
+  return {
+    id: cat.id, origen: "externa", scope: cat.scope, nivel: cat.nivel, repo: cat.repo, estado: "instalada",
+    revision: result.revision, hash: result.hash, instalado: result.installedAt, gestor: "tk", instalador: installer,
+  };
+}
+
 function pendingMd(config, catalog, root) {
   const tpl = readFileSync(join(root, "plantillas/memory/pending.md"), "utf8");
   const items = [];
@@ -103,7 +163,7 @@ function pendingMd(config, catalog, root) {
   for (const id of config.modules) items.push(`- Módulo \`${id}\`: ${catalog.modules[id].gives}. Pasos en \`docs/toolkit/modulos/${id}.md\`.`);
   if (config.skills.some((s) => s.id === "seguridad-rgpd")) items.push("- Revisar los puntos de `seguridad-rgpd` que aplican, antes de lanzar.");
   for (const s of config.skills.filter((x) => x.estado === "pendiente" && x.comando)) {
-    items.push(`- Instalar la skill \`${s.id}\`: \`${s.comando}\` (a mano; tk no ha verificado ese contenido)`);
+    items.push(pendingInstallLine(s.id, s.comando, s.pinned === true));
   }
   for (const t of config.manual ?? []) items.push(`- Paso manual: ${t}`);
   if (!config.identity) items.push("- Fijar la identidad de git del repo (`git config user.email ...`) antes del primer commit.");
@@ -175,7 +235,7 @@ export function buildOps(config, catalog, { root, version, tkBin = undefined }) 
       const c = catalog.skills[s.id];
       const base = { id: s.id, scope: s.scope, origen: c.origen, nivel: c.nivel };
       if (c.origen === "propia") return { ...base, version, hash: s.hash ?? hashDir(join(root, "assets/skills", s.id)) };
-      return { ...base, repo: c.repo, estado: s.estado, revision: s.revision ?? null, hash: s.hash ?? null, instalado: s.instalado ?? null };
+      return { ...base, repo: c.repo, estado: s.estado, revision: s.revision ?? null, hash: s.hash ?? null, instalado: s.instalado ?? null, ...(s.coincide ? { coincide: true } : {}) };
     }),
   };
   ops.push({ type: "file", path: "toolkit.lock.json", content: JSON.stringify(lock, null, 2) + "\n" });

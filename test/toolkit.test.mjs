@@ -565,7 +565,7 @@ test("skills add: externa sin --install queda pendiente en lock, pending y AGENT
   const cwd = tmp();
   execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
   const runner = () => assert.fail("sin consentimiento no se ejecuta");
-  addSkill(cwd, "tdd", { ...MAINT, consent: false, runner, log: quiet });
+  addSkill(cwd, "tdd", { ...MAINT, consent: "ninguno", runner, log: quiet });
   const lock = JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
   assert.equal(lock.skills.find((s) => s.id === "tdd").estado, "pendiente");
   assert.match(readFileSync(join(cwd, "memory/pending.md"), "utf8"), /Instalar la skill `tdd`/);
@@ -573,10 +573,10 @@ test("skills add: externa sin --install queda pendiente en lock, pending y AGENT
   assert.match(readFileSync(join(cwd, "AGENTS.md"), "utf8"), /## Este proyecto\nWeb de prueba/, "el bloque del proyecto no se toca");
 });
 
-test("skills add: con consentimiento tampoco se ejecuta: queda pendiente; desconocida da error claro", () => {
+test("skills add: con consentimiento tampoco se ejecuta sin pins en el catálogo: queda pendiente; desconocida da error claro", () => {
   const cwd = tmp();
   execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
-  addSkill(cwd, "tdd", { ...MAINT, consent: true, runner: () => assert.fail("tk no ejecuta instaladores de terceros"), log: quiet });
+  addSkill(cwd, "tdd", { ...MAINT, consent: "todos", runner: () => assert.fail("sin revisión aprobada no se ejecuta nada"), log: quiet });
   assert.equal(JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8")).skills.find((s) => s.id === "tdd").estado, "pendiente");
   assert.throws(() => addSkill(cwd, "no-existe", { ...MAINT, log: quiet }), /no está en el catálogo/);
 });
@@ -589,25 +589,26 @@ function lockConInstalada(cwd, id) {
   writeFileSync(lockP, JSON.stringify(lock, null, 2) + "\n");
 }
 
-test("skills remove: externa instalada se quita con su comando y sale del lock y de AGENTS.md", () => {
+test("skills remove: una externa de antes (instalada sin huella de tk) sale del lock y de AGENTS.md sin ejecutar nada ni borrar su carpeta", () => {
   const cwd = tmp();
   execute(newConfig({ modules: ["testing"], skills: ["tdd"] }), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
   lockConInstalada(cwd, "tdd");
-  const ran = [];
-  removeSkill(cwd, "tdd", { ...MAINT, consent: true, runner: (a) => { ran.push(a.join(" ")); return true; }, log: quiet });
-  assert.deepEqual(ran, ["npx skills remove tdd -y"]);
+  mkdirSync(join(cwd, ".agents/skills/tdd"), { recursive: true });
+  writeFileSync(join(cwd, ".agents/skills/tdd/SKILL.md"), "de antes\n");
+  removeSkill(cwd, "tdd", { ...MAINT, consent: "todos", log: quiet });
+  assert.equal(readFileSync(join(cwd, ".agents/skills/tdd/SKILL.md"), "utf8"), "de antes\n");
   const lock = JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
   assert.ok(!lock.skills.some((s) => s.id === "tdd"));
   assert.doesNotMatch(readFileSync(join(cwd, "AGENTS.md"), "utf8"), /`tdd`/);
 });
 
-test("skills remove: las del flujo no se quitan y sin --install no ejecuta nada", () => {
+test("skills remove: las del flujo no se quitan y una de antes se desvincula sin ejecutar nada", () => {
   const cwd = tmp();
   execute(newConfig({ modules: ["testing"], skills: ["tdd"] }), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
   lockConInstalada(cwd, "tdd");
   assert.throws(() => removeSkill(cwd, "cierre", { ...MAINT, log: quiet }), /parte del flujo/);
-  const r = removeSkill(cwd, "tdd", { ...MAINT, consent: false, runner: () => assert.fail("sin consentimiento"), log: quiet });
-  assert.equal(r.changed, false);
+  const r = removeSkill(cwd, "tdd", { ...MAINT, consent: "ninguno", log: quiet });
+  assert.deepEqual([r.changed, r.code], [true, 0]);
 });
 
 test("skills: lista agrupada con estado", () => {
@@ -953,7 +954,10 @@ test("doctor compara el hash con todas las copias de la skill, no solo con la pr
   const gs = () => detectGlobalSkills(home);
   const cfg = configFromFlags(catalog, { preset: "landing", modules: [], options: {}, skills: [], design: { kind: "reference" } }, { agents: ["claude-code", "codex", "hermes-agent"], globalSkills: gs() }, { chosen: null });
   execute(cfg, catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
-  assert.ok(!doctor(cwd, { ...MAINT, home, globalSkills: gs() }).warnings.some((w) => /humanizer/.test(w)));
+  // Una externa global anotada con huella abreviada no es verificable (aviso), pero sin desajustes de copia
+  const limpio = doctor(cwd, { ...MAINT, home, globalSkills: gs() }).warnings.filter((w) => /humanizer/.test(w));
+  assert.deepEqual(limpio.map((w) => /huella abreviada/.test(w)), [true], limpio.join("\n"));
+  assert.ok(!limpio.some((w) => /no coincide con el hash/.test(w)));
 
   writeFileSync(join(home, ".agents/skills/humanizer/SKILL.md"), "v2\n");
   const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
@@ -1084,7 +1088,7 @@ test("doctor agrupa por skill las copias divergentes y dice cuántas son", () =>
   execute(cfg, catalog, { cwd, ...ROOTS, home, globalSkills: gs(), dryRun: false, log: quiet });
   for (const rel of [".claude/skills/humanizer", ".agents/skills/humanizer"]) writeFileSync(join(home, rel, "SKILL.md"), "v2\n");
   const r = doctor(cwd, { ...MAINT, home, globalSkills: gs() });
-  const avisos = r.warnings.filter((w) => /humanizer/.test(w));
+  const avisos = r.warnings.filter((w) => /humanizer/.test(w) && /no coinciden con el hash/.test(w));
   assert.equal(avisos.length, 1, avisos.join("\n"));
   assert.match(avisos[0], /2 copias no coinciden con el hash del lock \(~\/\.claude\/skills, ~\/\.agents\/skills\)/);
 });
