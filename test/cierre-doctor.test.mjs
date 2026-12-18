@@ -28,6 +28,38 @@ function proyecto(skills, copias = []) {
   return cwd;
 }
 
+// ── 11-004: sin huella en el lock no hay "intacta" ───────────────────────────
+
+test("11-004: una skill propia sin hash en el lock sale como no verificable, no como intacta", () => {
+  const cwd = proyecto([{ id: "cierre", scope: "proyecto", origen: "propia" }], ["cierre"]);
+  try {
+    const r = doctor(cwd, MAINT);
+    assert.ok(r.warnings.some((w) => /cierre.*no verificable/.test(w)), r.warnings.join("\n"));
+    assert.ok(!r.ok.some((l) => /cierre/.test(l)), r.ok.join("\n"));
+  } finally { rmSync(cwd, { recursive: true }); }
+});
+
+test("11-004: con la huella correcta sigue saliendo intacta y sin aviso de huella", () => {
+  const cwd = proyecto([{ id: "cierre", scope: "proyecto", origen: "propia" }], ["cierre"]);
+  try {
+    const lock = JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
+    lock.skills[0].hash = hashDir(join(ROOT, "assets/skills/cierre"));
+    writeFileSync(join(cwd, "toolkit.lock.json"), JSON.stringify(lock));
+    const r = doctor(cwd, MAINT);
+    assert.ok(r.ok.some((l) => /cierre intacta/.test(l)), r.ok.join("\n"));
+    assert.ok(!r.warnings.some((w) => /cierre.*(no verificable|cambió)/.test(w)), r.warnings.join("\n"));
+  } finally { rmSync(cwd, { recursive: true }); }
+});
+
+test("11-004: con la huella equivocada avisa de que cambió, no de que es no verificable", () => {
+  const cwd = proyecto([{ id: "cierre", scope: "proyecto", origen: "propia", hash: "sha256-0000000000000000" }], ["cierre"]);
+  try {
+    const r = doctor(cwd, MAINT);
+    assert.ok(r.warnings.some((w) => /cierre cambió/.test(w)), r.warnings.join("\n"));
+    assert.ok(!r.ok.some((l) => /cierre/.test(l)), r.ok.join("\n"));
+  } finally { rmSync(cwd, { recursive: true }); }
+});
+
 // ── 18-005: el ámbito sale del catálogo, no del lock ─────────────────────────
 
 test("18-005: un lock que declara global una skill de proyecto se comprueba como de proyecto y avisa", () => {

@@ -274,7 +274,8 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         else res.errors.push(`Falta la skill ${s.id} en .agents/skills`);
         continue;
       }
-      if (s.hash && hashDir(dir) !== s.hash) res.warnings.push(`${s.id} cambió respecto a la versión instalada (editada a mano); doctor no la pisa`);
+      if (typeof s.hash !== "string" || !s.hash) res.warnings.push(`${s.id}: el lock no anota su huella; no verificable (no se puede saber si está intacta)`);
+      else if (hashDir(dir) !== s.hash) res.warnings.push(`${s.id} cambió respecto a la versión instalada (editada a mano); doctor no la pisa`);
       else res.ok.push(`${s.id} intacta`);
       if (s.version && s.version !== version) res.warnings.push(`${s.id} es de tk ${s.version}; este tk es ${version}`);
     } else if (s.estado === "instalada" && !hasSkillMd(cwd, s.id)) {
