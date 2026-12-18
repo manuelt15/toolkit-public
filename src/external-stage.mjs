@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { mkdtempSync, mkdirSync, chmodSync, rmSync, readdirSync, lstatSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, relative, isAbsolute } from "node:path";
-import { inventoryExternalDirV1, validateExternalEntry, ExternalIntegrityError } from "./external-integrity.mjs";
+import { inventoryExternalDirV1, validateExternalEntry, ExternalIntegrityError, isCanonicalId, isGithubRepo, isFullSha, isSafeSkillPath } from "./external-integrity.mjs";
 
 export const SKILLS_VERSION = "1.11.0";
 export const MIN_NODE = [22, 20, 0];
@@ -169,17 +169,20 @@ function checkLayout(work, id) {
 const isInside = (parent, child) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
 
 /**
- * Prepara la skill en una carpeta temporal y la verifica. NO activa nada.
- * @param {any} entry
+ * Prepara la skill en una carpeta temporal y comprueba origen, commit, ruta, nombre y estructura,
+ * pero NO la compara con ninguna huella: devuelve la que ha calculado. Es el mismo camino que usa tk
+ * (vía stageExternal) y el script de fijación (scripts/pin-external.mjs), que así calcula la huella con
+ * exactamente el mismo instalador y el mismo entorno. NO activa nada.
+ * @param {any} entry  { id, repo, revision, ruta }
  * @param {{ runner?: any, tmpBase?: string, cwd?: string | null, resolve?: any, nodeVersion?: string, execPath?: string, timeoutMs?: number, exists?: any }} [opts]
  * @returns {any} { ok: true, root, skillDir, hash, inventory, cleanup } | { ok: false, code, reason }
  *   Si falla, la carpeta temporal ya se ha borrado. Si va bien, quien llama debe llamar a cleanup().
  */
-export function stageExternal(entry, { runner = defaultRunner, tmpBase = tmpdir(), cwd = null, resolve, nodeVersion, execPath = process.execPath, timeoutMs = TIMEOUT_MS, exists } = {}) {
+export function prepareExternal(entry, { runner = defaultRunner, tmpBase = tmpdir(), cwd = null, resolve, nodeVersion, execPath = process.execPath, timeoutMs = TIMEOUT_MS, exists } = {}) {
   const fail = (code, reason) => ({ ok: false, code, reason });
-  const check = validateExternalEntry(entry, { strict: true });
-  if (entry?.origen !== "externa" || !check.complete) return fail("not-approved", `${entry?.id}: sin modo automático y pins completos y válidos en el catálogo; no se ejecuta`);
-
+  if (!isCanonicalId(entry?.id) || !isGithubRepo(entry?.repo) || !isFullSha(entry?.revision) || !isSafeSkillPath(entry?.ruta)) {
+    return fail("not-approved", `${entry?.id}: id, repo, revisión (SHA completo) o ruta no válidos; no se ejecuta`);
+  }
   let cli;
   try { checkNode(nodeVersion); cli = resolveSkillsCli(resolve ? { resolve } : {}).cli; } catch (e) {
     if (e instanceof StageError) return fail(e.code, e.message);
@@ -209,7 +212,6 @@ export function stageExternal(entry, { runner = defaultRunner, tmpBase = tmpdir(
     readLock(work, entry);
     const skillDir = checkLayout(work, entry.id);
     const inventory = inventoryExternalDirV1(skillDir);
-    if (inventory.hash !== entry.integridad) throw new ExternalIntegrityError(`La huella recibida (${inventory.hash}) no coincide con la aprobada (${entry.integridad})`, "hash-mismatch");
     return { ok: true, root, skillDir, hash: inventory.hash, inventory, cleanup };
   } catch (e) {
     cleanup();
@@ -217,4 +219,23 @@ export function stageExternal(entry, { runner = defaultRunner, tmpBase = tmpdir(
     if (e instanceof StageError || e instanceof ExternalIntegrityError) return fail(e.code, e.message);
     return fail("internal", `Error inesperado preparando la skill: ${sanitizeOutput(e?.message, 200)}`);
   }
+}
+
+/**
+ * Prepara la skill y la verifica contra el catálogo aprobado: solo entradas automáticas con pins
+ * completos, y solo si la huella recibida es exactamente `integridad`. NO activa nada.
+ * @param {any} entry
+ * @param {Parameters<typeof prepareExternal>[1]} [opts]
+ * @returns {any} igual que prepareExternal
+ */
+export function stageExternal(entry, opts = {}) {
+  const check = validateExternalEntry(entry, { strict: true });
+  if (entry?.origen !== "externa" || !check.complete) return { ok: false, code: "not-approved", reason: `${entry?.id}: sin modo automático y pins completos y válidos en el catálogo; no se ejecuta` };
+  const prepared = prepareExternal(entry, opts);
+  if (!prepared.ok) return prepared;
+  if (prepared.hash !== entry.integridad) {
+    prepared.cleanup();
+    return { ok: false, code: "hash-mismatch", reason: `La huella recibida (${prepared.hash}) no coincide con la aprobada (${entry.integridad})` };
+  }
+  return prepared;
 }
