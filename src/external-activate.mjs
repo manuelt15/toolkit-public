@@ -16,7 +16,7 @@ import { join, dirname, relative } from "node:path";
 import { inventoryExternalDirV1, hashExternalDirV1, validateExternalEntry, isCanonicalId, ExternalIntegrityError } from "./external-integrity.mjs";
 import { resolveInside } from "./project.mjs";
 import { CANON, inspectLink, linkPlan } from "./links.mjs";
-import { sanitizeOutput } from "./external-stage.mjs";
+import { sanitizeOutput, sanitizeLine } from "./external-stage.mjs";
 
 const TX = ".agents/.tk-tx";
 const BACKUP = ".agents/.tk-backup";
@@ -97,7 +97,7 @@ export function findIncompleteTransactions(base) {
     // tk solo crea reservas con el id de una skill del catálogo: cualquier otro nombre (controles, bidi, ruta rara) es un
     // residuo ajeno. Se muestra con el nombre saneado y su diario no se lee.
     if (!isCanonicalId(id)) {
-      out.push({ id: "(nombre no canónico)", lock: `${TX}/${sanitizeOutput(name, 80)}`, journal: null, backup: null, problem: "nombre no canónico: tk no lo creó y no se lee su diario" });
+      out.push({ id: "(nombre no canónico)", lock: `${TX}/${sanitizeLine(name, 80)}`, journal: null, backup: null, problem: "nombre no canónico: tk no lo creó y no se lee su diario" });
       continue;
     }
     let journal = null;

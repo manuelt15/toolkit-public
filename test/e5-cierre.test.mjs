@@ -5,12 +5,14 @@ import assert from "node:assert/strict";
 import fs, { mkdirSync, writeFileSync, readFileSync, symlinkSync, lstatSync, chmodSync, readlinkSync, rmSync, renameSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { writeAtomicExclusive, updateExternalPending, applyOps } from "../src/project.mjs";
 import { externalSteps } from "../src/external.mjs";
 import { installExternals } from "../src/external-cli.mjs";
 import { doctor } from "../src/maintain.mjs";
+import { findIncompleteTransactions } from "../src/external-activate.mjs";
 import { tmp, escribirArbol, skillFiles } from "./external-fixtures.mjs";
-import { proyecto, agregar, runnerPara, NOW, fx, montar, mantener, lockDe } from "./e4-ayudas.mjs";
+import { proyecto, agregar, runnerPara, NOW, fx, montar, mantener, lockDe, ROOT } from "./e4-ayudas.mjs";
 
 const parchea = (nombre, fn) => {
   const f = /** @type {any} */ (fs);
@@ -236,4 +238,36 @@ test("E5-5: si symlinkSync va bien y no se puede confirmar el enlace creado, el 
   assert.match(error.message, /\.claude\/skills/, error.message);
   assert.equal(lstatSync(enlace).isSymbolicLink(), true, "el enlace creado desapareció sin poder confirmar su identidad");
   assert.equal(readlinkSync(enlace), "../.agents/skills");
+});
+
+test("E5-6: una reserva con salto de linea o tabulador no cuela lineas sin prefijo en el diagnostico", () => {
+  const base = tmp("toolkit-e5-");
+  mkdirSync(join(base, ".agents/.tk-tx", "x\nmalo\t.lock"), { recursive: true });
+  const t = findIncompleteTransactions(base);
+  assert.equal(t.length, 1);
+  assert.ok(!t[0].lock.includes("\n") && !t[0].lock.includes("\t"), JSON.stringify(t[0].lock));
+  assert.match(t[0].lock, /\\n/);
+  assert.match(t[0].lock, /\\t/);
+});
+
+test("E5-6: un campo del lock con salto de linea o tabulador no parte el diagnostico de una linea", () => {
+  const { cat, cwd, home } = proyecto();
+  const lock = lockDe(cwd);
+  lock.perfil = "perfil\nfalso\tx";
+  writeFileSync(join(cwd, "toolkit.lock.json"), JSON.stringify(lock, null, 2) + "\n");
+  mkdirSync(join(cwd, ".agents/.tk-tx", "y\nz.lock"), { recursive: true });
+  const r = doctor(cwd, mantener(cat, home));
+  const lineas = ["errors", "warnings", "fixed", "ok"].flatMap((k) => r[k]);
+  assert.ok(r.warnings.some((w) => /perfil/.test(w)), r.warnings.join("\n"));
+  assert.deepEqual(lineas.filter((l) => /[\n\t]/.test(l)), [], "alguna línea de diagnóstico lleva salto de línea o tabulador");
+});
+
+test("E5-6: el CLI de doctor no imprime lineas sin prefijo por un campo con salto de linea", () => {
+  const { cwd, home } = proyecto();
+  const lock = lockDe(cwd);
+  lock.perfil = "perfilX\nINYECCION";
+  writeFileSync(join(cwd, "toolkit.lock.json"), JSON.stringify(lock, null, 2) + "\n");
+  const r = spawnSync(process.execPath, [join(ROOT, "bin", "tk.mjs"), "doctor"], { cwd, env: { ...process.env, TOOLKIT_HOME: home }, encoding: "utf8" });
+  assert.ok(!r.stdout.includes("\nINYECCION"), r.stdout);
+  assert.ok(r.stdout.includes("perfilX\\nINYECCION"), r.stdout);
 });

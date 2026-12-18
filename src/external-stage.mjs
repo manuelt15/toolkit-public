@@ -158,6 +158,12 @@ export function sanitizeOutput(text, max = 2000) {
   return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
+// Diagnóstico de UNA línea: igual que sanitizeOutput pero además escapa \n y \t, para que un campo no confiable
+// interpolado en un mensaje no pueda colar líneas sin prefijo en la salida.
+export function sanitizeLine(text, max = 2000) {
+  return sanitizeOutput(String(text ?? "").replaceAll("\n", "\\n").replaceAll("\t", "\\t"), max);
+}
+
 // ── el runner: el único sitio donde tk lanza un proceso ──────────────────────
 
 /**

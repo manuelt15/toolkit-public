@@ -15,6 +15,7 @@ import { startBrief, close, commitClose } from "../src/session.mjs";
 import { today } from "../src/new.mjs";
 import { listSkills, addSkill, removeSkill, doctor, doctorExit } from "../src/maintain.mjs";
 import { loadProfile, applyProfileToIdentities } from "../src/profile.mjs";
+import { sanitizeLine } from "../src/external-stage.mjs";
 import { spawnSync } from "node:child_process";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -139,10 +140,10 @@ async function main(argv) {
     }
     const hasTk = spawnSync("sh", ["-c", "command -v tk"], { stdio: "ignore" }).status === 0;
     const r = doctor(cwd, { catalog, root: ROOT, version: VERSION, fix: values.fix, hasTk, tkBin: TK_BIN, home, globalSkills: detectGlobalSkills(home) });
-    for (const l of r.ok) console.log(`  ✓ ${l}`);
-    for (const l of r.fixed) console.log(`  + ${l}`);
-    for (const l of r.warnings) console.log(`  ! ${l}`);
-    for (const l of r.errors) console.log(`  ✗ ${l}`);
+    for (const l of r.ok) console.log(`  ✓ ${sanitizeLine(l, 4000)}`);
+    for (const l of r.fixed) console.log(`  + ${sanitizeLine(l, 4000)}`);
+    for (const l of r.warnings) console.log(`  ! ${sanitizeLine(l, 4000)}`);
+    for (const l of r.errors) console.log(`  ✗ ${sanitizeLine(l, 4000)}`);
     if (r.errors.length) console.log(`\n${r.errors.length} problema(s)${values.fix ? "" : ". Prueba tk doctor --fix"}`);
     else if (r.warnings.length) console.log(`\nSin errores; ${r.warnings.length} aviso(s) que revisar`);
     else console.log("\nTodo en orden");

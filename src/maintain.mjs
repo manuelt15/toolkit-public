@@ -6,7 +6,7 @@ import { agentsMd, hashDir, tryHashDir, resolveInside, hookCommand, writeLockAto
 import { externalSteps, knownAgents, consentAllows } from "./external.mjs";
 import { isValidFingerprint, isFullSha, hashExternalDirV1, validateExternalEntry } from "./external-integrity.mjs";
 import { findIncompleteTransactions } from "./external-activate.mjs";
-import { sanitizeOutput } from "./external-stage.mjs";
+import { sanitizeOutput, sanitizeLine } from "./external-stage.mjs";
 import { formatPlan, installExternals, pendienteEntry, retryCommand, noAgentsNote } from "./external-cli.mjs";
 import { hasUsableCopy } from "./detect.mjs";
 
@@ -393,7 +393,7 @@ export function neutralizarTk(command) {
  * @param {{ errors: string[], warnings: string[], fixed: string[], ok: string[] }} res
  */
 function sanearDiagnostico(res) {
-  for (const k of /** @type {const} */ (["errors", "warnings", "fixed", "ok"])) res[k] = res[k].map((l) => sanitizeOutput(l, 4000));
+  for (const k of /** @type {const} */ (["errors", "warnings", "fixed", "ok"])) res[k] = res[k].map((l) => sanitizeLine(l, 4000));
   return res;
 }
 
@@ -412,7 +412,7 @@ function doctorSinSanear(cwd, { catalog, root, version, fix = false, hasTk = tru
   else res.errors.push("AGENTS.md no tiene el bloque <!-- toolkit:public --> (el flujo de sesión no llega a los agentes)");
 
   if (lock.perfil && !new RegExp(`<!-- toolkit:profile ${String(lock.perfil).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} -->`).test(agents)) {
-    res.warnings.push(`AGENTS.md no tiene el bloque del perfil ${lock.perfil}`);
+    res.warnings.push(`AGENTS.md no tiene el bloque del perfil ${sanitizeLine(lock.perfil, 200)}`);
   }
 
   for (const f of ["memory/MEMORY.md", "memory/pending.md"]) {
