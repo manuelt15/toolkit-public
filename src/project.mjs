@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync,
   renameSync, symlinkSync, readlinkSync, lstatSync, appendFileSync, realpathSync, statSync,
-  unlinkSync, openSync, closeSync, rmSync, rmdirSync,
+  unlinkSync, openSync, closeSync, rmSync, rmdirSync, fchmodSync, chmodSync,
 } from "node:fs";
 import { join, dirname, basename, extname, relative, sep } from "node:path";
 import { sameLink } from "./links.mjs";
@@ -180,12 +180,21 @@ export function writeLockAtomic(cwd, lock) {
  * Quien llama ya pasó el destino por resolveInside. `rand` solo se inyecta en los tests.
  */
 export function writeAtomicExclusive(dest, content, { rand = () => randomBytes(6).toString("hex") } = {}) {
+  // Un destino que sea enlace no se sustituye ni se escribe a través de él: se rechaza con aviso claro.
+  let previo = null;
+  try { previo = lstatSync(dest); } catch (e) {
+    if (/** @type {any} */ (e).code !== "ENOENT") throw e;
+  }
+  if (previo?.isSymbolicLink()) throw new Error(`${dest} es un enlace simbólico: no se escribe a través de él ni se sustituye.`);
+  // Se conservan los permisos del fichero regular sustituido; un fichero nuevo nace 0600.
+  const modo = previo?.isFile() ? previo.mode & 0o777 : 0o600;
   const tmp = join(dirname(dest), `.${basename(dest)}.tmp-${process.pid}-${rand()}`);
   let creado = false;
   try {
     const fd = openSync(tmp, "wx"); // si falla aquí no hay temporal propio que limpiar
     creado = true;
-    try { writeFileSync(fd, content); } finally { closeSync(fd); }
+    try { fchmodSync(fd, 0o600); writeFileSync(fd, content); } finally { closeSync(fd); }
+    chmodSync(tmp, modo); // el contenido se escribe con 0600; el modo final solo se aplica antes del rename
     renameSync(tmp, dest);
   } catch (e) {
     if (creado) { try { unlinkSync(tmp); } catch { /* ya no está */ } }

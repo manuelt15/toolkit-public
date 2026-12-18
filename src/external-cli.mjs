@@ -2,7 +2,7 @@
 // el plan antes de ejecutar nada, el valor de --install, la ejecución con informe y el inventario.
 // No lanza procesos por su cuenta: todo pasa por runApproved (src/external.mjs), que reconstruye los
 // argumentos desde el catálogo aprobado y exige consentimiento.
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, chmodSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENTS, consentAllows, runApproved, summarizeResults, exitCodeFor, knownAgents } from "./external.mjs";
 import { SKILLS_VERSION } from "./external-stage.mjs";
@@ -204,23 +204,38 @@ const upsert = upsertSkill;
 const INVENTARIO = ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"];
 function snapshotFiles(cwd, rels) {
   return rels.map((rel) => {
-    try {
-      const p = resolveInside(cwd, rel);
-      return { rel, text: lstatSync(p).isFile() ? readFileSync(p, "utf8") : null };
-    } catch { return { rel, text: null }; }
+    const p = resolveInside(cwd, rel);
+    let st;
+    try { st = lstatSync(p); } catch (e) {
+      // Ausente no es error: no había nada que copiar. Un fallo de lectura sí lo es y se aborta.
+      if (/** @type {any} */ (e).code === "ENOENT" || /** @type {any} */ (e).code === "ENOTDIR") return { rel, bytes: null, mode: 0 };
+      throw new Error(`no se puede tomar una copia fiable de ${rel} (${/** @type {any} */ (e).code ?? /** @type {any} */ (e).message})`, { cause: e });
+    }
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error(`no se puede tomar una copia fiable de ${rel}: no es un fichero regular`);
+    try { return { rel, bytes: readFileSync(p), mode: st.mode & 0o777 }; } catch (e) {
+      throw new Error(`no se puede tomar una copia fiable de ${rel} (${/** @type {any} */ (e).code ?? /** @type {any} */ (e).message})`, { cause: e });
+    }
   });
 }
 /** @returns {string[]} los ficheros que NO se pudieron dejar como estaban */
 function restoreFiles(cwd, snap) {
   const fallos = [];
-  for (const { rel, text } of snap) {
-    if (text === null) continue; // no era un fichero regular dentro del proyecto: lo que no se escribió no hay que devolverlo
+  for (const s of snap) {
+    const rel = s.rel, bytes = s.bytes, mode = s.mode;
     try {
       const p = resolveInside(cwd, rel);
-      const leer = () => { try { return readFileSync(p, "utf8"); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT") return null; throw e; } };
-      if (leer() === text) continue;
-      writeAtomicExclusive(p, text);
-      if (leer() !== text) throw new Error("no coincide tras restaurar");
+      if (bytes === null) {
+        // Antes no existía: si la confirmación lo creó, se retira para dejar el estado como estaba.
+        try { lstatSync(p); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT" || /** @type {any} */ (e).code === "ENOTDIR") continue; throw e; }
+        unlinkSync(p);
+        continue;
+      }
+      let actual = null;
+      try { actual = readFileSync(p); } catch (e) { if (/** @type {any} */ (e).code !== "ENOENT") throw e; }
+      if (actual !== null && actual.equals(bytes) && (lstatSync(p).mode & 0o777) === mode) continue;
+      writeAtomicExclusive(p, bytes);
+      chmodSync(p, mode);
+      if (!readFileSync(p).equals(bytes) || (lstatSync(p).mode & 0o777) !== mode) throw new Error("no coincide tras restaurar");
     } catch { fallos.push(rel); }
   }
   return fallos;
