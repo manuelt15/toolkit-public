@@ -208,9 +208,24 @@ export const doctorExit = (r, { strict = false } = {}) => (r.errors.length || (s
 // ── tk doctor ───────────────────────────────────────────────────────────────
 
 // Huella completa de una carpeta (siguiendo el enlace de la raíz, que es como llegan las copias de máquina de los
-// agentes); null si no se puede calcular (árbol no admitido, carpeta rota).
+// agentes); null si no se puede calcular (árbol no admitido, carpeta rota). Solo para copias GLOBALES.
 function fullHashOf(dir) {
   try { return hashExternalDirV1(realpathSync(dir)); } catch { return null; }
+}
+
+// La copia de proyecto de una externa que el lock da por instalada: ¿es, sin enlaces de por medio, exactamente el
+// contenido que aprueba el catálogo de este tk (revisión e integridad)? El lock viaja con el repo: lo que anota no basta.
+function isApprovedLocalCopy(cwd, s, cat) {
+  const pin = approvedPin(cat);
+  if (!pin || s.revision !== pin.revision || s.hash !== pin.integridad) return false;
+  const rel = join(".agents/skills", s.id);
+  try { resolveInside(cwd, rel); } catch { return false; }
+  let cur = cwd;
+  for (const part of rel.split("/")) { // cada componente, una carpeta real: ni enlace ni fichero
+    cur = join(cur, part);
+    try { const st = lstatSync(cur); if (st.isSymbolicLink() || !st.isDirectory()) return false; } catch { return false; }
+  }
+  try { return hashExternalDirV1(cur) === pin.integridad; } catch { return false; }
 }
 
 // Una externa de proyecto que el lock da por instalada y cuya carpeta existe. Solo una huella completa se comprueba.
@@ -540,8 +555,9 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   }
   if (agentes.includes("hermes-agent")) {
     const hermesTargets = lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "proyecto" && (catalog.skills[x.id].origen === "propia"
-      // una externa solo se enlaza si su copia canónica está verificada: --fix no legitima contenido de terceros
-      || (x.estado === "instalada" && isValidFingerprint(x.hash) && fullHashOf(join(cwd, ".agents/skills", x.id)) === x.hash)));
+      // una externa solo se enlaza si su copia canónica ES el contenido aprobado del catálogo (no lo que el lock del repo
+      // dice de ella): --fix no legitima contenido de terceros ni sigue enlaces para dar por buena una copia
+      || (x.estado === "instalada" && isApprovedLocalCopy(cwd, x, catalog.skills[x.id]))));
     for (const s of hermesTargets) {
       const link = insideOr(res, cwd, join(".hermes/skills", s.id)), target = `../../.agents/skills/${s.id}`;
       if (!link) continue;
