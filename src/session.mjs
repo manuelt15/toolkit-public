@@ -144,9 +144,14 @@ const CON_DATOS_PERSONALES = ["auth", "email", "pagos", "datos", "agentes-ia"];
 
 export function checklist(cwd, lock) {
   const out = [];
-  const tracked = (git(cwd, ["ls-files"]) ?? "").split("\n");
-  const envs = tracked.filter((f) => /(^|\/)\.env($|\.)/.test(f) && !f.endsWith(".env.example"));
-  out.push(envs.length ? { ok: false, text: `Ficheros .env en git: ${envs.join(", ")}. Sácalos y rota lo que contengan.` } : { ok: true, text: "Ningún .env en git" });
+  const trackedRaw = git(cwd, ["ls-files"]);
+  if (trackedRaw === null) {
+    out.push({ ok: false, text: "No se pudo comprobar con git si hay .env en el repo: `git ls-files` falló. Revísalo a mano." });
+  } else {
+    const tracked = trackedRaw.split("\n");
+    const envs = tracked.filter((f) => /(^|\/)\.env($|\.)/.test(f) && !f.endsWith(".env.example"));
+    out.push(envs.length ? { ok: false, text: `Ficheros .env en git: ${envs.join(", ")}. Sácalos y rota lo que contengan.` } : { ok: true, text: "Ningún .env en git" });
+  }
 
   let deps = [];
   try {
@@ -175,13 +180,18 @@ const slugify = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").
 
 function changesSinceLastClose(cwd) {
   // El último cierre es el último commit que trajo un handover (no el .gitkeep de la carpeta)
-  const base = git(cwd, ["log", "-1", "--format=%H", "--", "memory/handovers-archive/HANDOVER-*.md"]) || null;
-  const range = base ? [`${base}..HEAD`] : [];
-  const commits = (git(cwd, ["log", "--format=%h %s", ...range]) ?? "").split("\n").filter(Boolean);
-  const stat = git(cwd, ["diff", "--stat", ...(base ? [base] : [])]) ?? "";
-  const status = (git(cwd, ["status", "--porcelain"]) ?? "").split("\n").filter(Boolean)
+  const base = git(cwd, ["log", "-1", "--format=%H", "--", "memory/handovers-archive/HANDOVER-*.md"]);
+  const commitsRaw = git(cwd, ["log", "--format=%h %s", ...(base ? [`${base}..HEAD`] : [])]);
+  const stat = git(cwd, ["diff", "--stat", ...(base ? [base] : [])]);
+  const statusRaw = git(cwd, ["status", "--porcelain"]);
+  // Un fallo de git no es «no hay cambios»: se devuelve marcado para que close aborte con aviso
+  if (base === null || commitsRaw === null || stat === null || statusRaw === null) {
+    return { gitError: true, base: null, commits: [], stat: "", status: [] };
+  }
+  const commits = commitsRaw.split("\n").filter(Boolean);
+  const status = statusRaw.split("\n").filter(Boolean)
     .filter((l) => !l.slice(3).startsWith("memory/"));
-  return { base, commits, stat, status };
+  return { gitError: false, base: base || null, commits, stat, status };
 }
 
 export function close(cwd, { slug = undefined, today, log = console.log }) {
@@ -190,6 +200,9 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
   const memDir = join(cwd, "memory");
   const existing = handovers(cwd).find((f) => readInside(cwd, `memory/handovers-archive/${f}`).includes(HUECO));
   const ch = changesSinceLastClose(cwd);
+  if (ch.gitError) {
+    throw new Error("No se pudo comprobar con git qué cambió desde el último cierre (`git log` / `git status` fallaron en este directorio). No se escribe nada: revisa que sea un repo git sano.");
+  }
 
   if (!existing && !ch.commits.length && !ch.status.length) {
     log("Nada que cerrar: sin commits ni cambios desde el último cierre. No se escribe nada.");

@@ -2,10 +2,10 @@
 // escrituras atómicas y lock con forma mínima. Todo con ficheros temporales reales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startBrief } from "../src/session.mjs";
+import { startBrief, close, checklist } from "../src/session.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-sesion-"));
 const CADENA = "CADENA-TESTIGO-PRIVADA-8f3a";
@@ -73,4 +73,28 @@ test("start: con ficheros normales el brief sale igual que hoy y sin avisos", ()
   assert.match(b, /Pendiente \(1 de 1\):\n {2}1\. Revisar cosas/);
   assert.match(b, /Última lección: Lección dos/);
   assert.doesNotMatch(b, /Lectura omitida/);
+});
+
+// ── toolkit-public-2026-12-02-006: un fallo de git no da falso verde ─────────
+
+test("checklist: si git falla, el control de .env no sale verde y dice que no pudo comprobarlo", () => {
+  const cwd = proyecto(); // sin .git: git falla en cualquier comando
+  const lock = { toolkit: "0.2.0", arquitectura: "web", modulos: [], skills: [] };
+  const out = checklist(cwd, lock);
+  const env = out.find((c) => /\.env/.test(c.text));
+  assert.ok(env, out.map((c) => c.text).join("\n"));
+  assert.equal(env.ok, false);
+  assert.doesNotMatch(env.text, /Ningún \.env en git/);
+  assert.match(env.text, /no se pudo comprobar con git/i);
+});
+
+test("close: si git falla no responde «Nada que cerrar» y avisa de que no pudo comprobar", () => {
+  const cwd = proyecto(); // sin .git: git falla en cualquier comando
+  const lines = [];
+  assert.throws(
+    () => close(cwd, { today: "2026-12-18", slug: "sin-git", log: (l) => lines.push(l) }),
+    /no se pudo comprobar con git/i,
+  );
+  assert.ok(!lines.some((l) => /Nada que cerrar/.test(l)), lines.join("\n"));
+  assert.deepEqual(readdirSync(join(cwd, "memory/handovers-archive")), []);
 });
