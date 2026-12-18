@@ -53,3 +53,46 @@ test("audit: una denylist válida no avisa de patrones rotos", () => {
     rmSync(dir, { recursive: true });
   }
 });
+
+// Hallazgo 005: en local el audit repetía la línea detectada. Solo puede salir fichero:línea.
+const MARCA = "DATO-PRIVADO-QUE-NO-DEBE-SALIR-987";
+function sinCI(denylist, bin, args, cwd) {
+  const env = { ...process.env, TOOLKIT_DENYLIST: denylist, PATH: `${bin}:${process.env.PATH}`, GITHUB_ACTIONS: "" };
+  return spawnSync("bash", [join(ROOT, "scripts/audit.sh"), ...args], { cwd, encoding: "utf8", env });
+}
+
+test("audit local en carpeta: bloquea y solo imprime fichero:línea, nunca el contenido", () => {
+  const dir = tmp();
+  const denylist = join(dir, "denylist.txt");
+  writeFileSync(denylist, "DATO-PRIVADO\n");
+  const proyecto = join(dir, "proyecto");
+  mkdirSync(proyecto);
+  writeFileSync(join(proyecto, "notas.md"), `uno\n${MARCA}\n`);
+  try {
+    const r = sinCI(denylist, gitleaksFalso(dir), [proyecto], ROOT);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /notas\.md:2/);
+    assert.doesNotMatch(r.stdout + r.stderr, /DATO-PRIVADO-QUE/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("audit local con --staged: bloquea sin imprimir el contenido añadido", () => {
+  const dir = tmp();
+  const denylist = join(dir, "denylist.txt");
+  writeFileSync(denylist, "DATO-PRIVADO\n");
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.t", ...a], { cwd: repo });
+  git("init", "-q");
+  writeFileSync(join(repo, "notas.md"), `uno\n${MARCA}\n`);
+  git("add", "notas.md");
+  try {
+    const r = sinCI(denylist, gitleaksFalso(dir), ["--staged"], repo);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout + r.stderr, /DATO-PRIVADO-QUE/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

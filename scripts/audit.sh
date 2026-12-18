@@ -48,11 +48,12 @@ fi
 
 if [ -n "$hits" ]; then
   echo "audit: datos personales o privados encontrados:" >&2
-  if [ -n "${GITHUB_ACTIONS:-}" ]; then
-    # En CI solo fichero y línea: el log no puede repetir el dato que se quiere proteger
-    echo "$hits" | cut -d: -f1-2 >&2
+  # Nunca el contenido, ni en CI ni en local: el dato que se quiere proteger no se repite en la terminal.
+  # En --staged grep no da fichero (solo "línea:+contenido"); en carpeta da "fichero:línea:contenido"
+  if [ "${1:-}" = "--staged" ]; then
+    echo "$hits" | cut -d: -f1 | sed 's/^/  línea del diff staged: /' >&2
   else
-    echo "$hits" | cut -c1-200 >&2
+    echo "$hits" | cut -d: -f1-2 >&2
   fi
   fail=1
 fi
