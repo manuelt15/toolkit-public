@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync,
   renameSync, symlinkSync, readlinkSync, lstatSync, appendFileSync, realpathSync, statSync,
-  unlinkSync, openSync, closeSync,
+  unlinkSync, openSync, closeSync, rmSync, rmdirSync,
 } from "node:fs";
 import { join, dirname, basename, extname, relative, sep } from "node:path";
 
@@ -282,7 +282,7 @@ export function buildOps(config, catalog, { root, version, tkBin = undefined }) 
 function backup(abs, stamp) {
   const to = `${abs}.bak-toolkit-${stamp}`;
   renameSync(abs, to);
-  return basename(to);
+  return to;
 }
 
 /** ¿La ruta real cae dentro de la raíz real? Compara cadenas, no toca el disco. */
@@ -319,15 +319,40 @@ export function resolveInside(cwd, rel, { realpath = realpathSync } = {}) {
   }
 }
 
-/** Aplica las operaciones en cwd. Devuelve líneas de informe. Con dryRun no escribe nada. */
+/** Deshace, en orden inverso, lo que applyOps ya aplicó. Devuelve lo que no pudo revertir. */
+function rollbackOps(undo) {
+  const fallos = [];
+  for (const u of [...undo].reverse()) {
+    try { u.run(); } catch (e) { fallos.push(`${u.what} (${e.code ?? e.message})`); }
+  }
+  return fallos;
+}
+
+/** Crea las carpetas que falten y anota cómo quitar solo las que creó. */
+function mkdirpUndoable(dir, undo) {
+  const nuevas = [];
+  for (let d = dir; !existsAny(d); d = dirname(d)) nuevas.push(d);
+  // La más cercana a la raíz se anota primero: al deshacer, en orden inverso, se quitan las hondas antes
+  for (const d of [...nuevas].reverse()) undo.push({ what: `carpeta ${d}`, run: () => rmdirSync(d) });
+  mkdirSync(dir, { recursive: true });
+}
+
+function existsAny(p) {
+  try { lstatSync(p); return true; } catch { return false; }
+}
+
+/**
+ * Aplica las operaciones en cwd. Devuelve líneas de informe. Con dryRun no escribe nada.
+ * Todo o nada: si una operación falla, lo ya aplicado se revierte (escrituras, enlaces, carpetas
+ * creadas y copias .bak-toolkit-*, que vuelven a su sitio). Si algún paso del rollback falla, el
+ * error lo dice con la lista de lo que no se pudo deshacer.
+ */
 export function applyOps(cwd, ops, { dryRun = false, stamp }) {
   const report = [];
   const say = (sym, path, note = "") => report.push(`  ${sym} ${path}${note ? `  (${note})` : ""}`);
   // Se resuelven todas las rutas antes de escribir nada: o el proyecto entero o nada
   const destinos = ops.map((op) => resolveInside(cwd, op.path));
   // Y se leen todos los orígenes: un origen ilegible falla aquí, no con medio proyecto ya escrito.
-  // Límite: un fallo de disco o permisos DURANTE la escritura sigue dejando lo ya escrito (no hay rollback);
-  // los ficheros reemplazados conservan su copia .bak-toolkit-*.
   const origenes = ops.map((op) => {
     try {
       if (op.type === "copyFile") return readFileSync(op.from);
@@ -337,43 +362,85 @@ export function applyOps(cwd, ops, { dryRun = false, stamp }) {
     }
     return null;
   });
-  for (const [i, op] of ops.entries()) {
-    const abs = destinos[i];
-    const exists = existsSync(abs) || (() => { try { lstatSync(abs); return true; } catch { return false; } })();
-    if (op.type === "lines") {
-      const current = existsSync(abs) ? readFileSync(abs, "utf8").split("\n") : [];
-      const missing = op.lines.filter((l) => !current.includes(l));
-      if (!missing.length) { say("=", op.path); continue; }
-      say(exists ? "~" : "+", op.path, exists ? `añade ${missing.length} línea(s)` : "");
-      if (!dryRun) {
-        const sep = exists && current.at(-1) !== "" ? "\n" : "";
-        appendFileSync(abs, sep + missing.join("\n") + "\n");
-      }
-      continue;
+  /** @type {Array<{ what: string, run: () => void }>} */
+  const undo = [];
+  let actual = null;
+  try {
+    for (const [i, op] of ops.entries()) {
+      actual = op;
+      applyOne(op, destinos[i], origenes[i], { dryRun, stamp, say, undo });
     }
-    if (op.type === "symlink") {
-      if (exists) {
-        const same = lstatSync(abs).isSymbolicLink() && readlinkSync(abs) === op.target;
-        say(same ? "=" : "!", op.path, same ? "" : "ya existe y no es el enlace esperado: no se toca");
-        continue;
-      }
-      say("+", op.path, `enlace a ${op.target}`);
-      if (!dryRun) { mkdirSync(dirname(abs), { recursive: true }); symlinkSync(op.target, abs); }
-      continue;
+  } catch (e) {
+    const fallos = rollbackOps(undo);
+    const donde = actual ? `${actual.path}: ` : "";
+    const motivo = e.code ?? e.message;
+    if (fallos.length) {
+      throw new Error(`${donde}falló al aplicar (${motivo}) y NO se pudo revertir del todo: ${fallos.join("; ")}. Revisa esas rutas a mano; las copias .bak-toolkit-${stamp} conservan lo anterior.`, { cause: e });
     }
-    if (op.type === "copyDir") {
-      if (exists) {
-        say("↻", op.path, dryRun ? "se guardaría copia" : `copia en ${backup(abs, stamp)}`);
-      } else say("+", op.path);
-      if (!dryRun) { mkdirSync(dirname(abs), { recursive: true }); cpSync(op.from, abs, { recursive: true }); }
-      continue;
-    }
-    const content = op.type === "copyFile" ? origenes[i] : Buffer.from(op.content);
-    if (exists && readFileSync(abs).equals(content)) { say("=", op.path); continue; }
-    if (exists && op.ifMissing) { say("!", op.path, "ya existe: no se toca; añade el hook a mano si lo quieres"); continue; }
-    if (exists) say("↻", op.path, dryRun ? "se guardaría copia" : `copia en ${backup(abs, stamp)}`);
-    else say("+", op.path);
-    if (!dryRun) { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, content); }
+    throw new Error(`${donde}falló al aplicar (${motivo}). Se ha revertido todo lo aplicado: el proyecto queda como estaba.`, { cause: e });
   }
   return report;
+}
+
+function applyOne(op, abs, origen, { dryRun, stamp, say, undo }) {
+  const exists = existsAny(abs);
+  if (op.type === "lines") {
+    const current = existsSync(abs) ? readFileSync(abs, "utf8").split("\n") : [];
+    const missing = op.lines.filter((l) => !current.includes(l));
+    if (!missing.length) { say("=", op.path); return; }
+    say(exists ? "~" : "+", op.path, exists ? `añade ${missing.length} línea(s)` : "");
+    if (!dryRun) {
+      const sep = exists && current.at(-1) !== "" ? "\n" : "";
+      const antes = exists ? readFileSync(abs) : null;
+      undo.push({ what: op.path, run: () => (antes === null ? rmSync(abs, { force: true }) : writeFileSync(abs, antes)) });
+      appendFileSync(abs, sep + missing.join("\n") + "\n");
+    }
+    return;
+  }
+  if (op.type === "symlink") {
+    if (exists) {
+      const same = lstatSync(abs).isSymbolicLink() && readlinkSync(abs) === op.target;
+      say(same ? "=" : "!", op.path, same ? "" : "ya existe y no es el enlace esperado: no se toca");
+      return;
+    }
+    say("+", op.path, `enlace a ${op.target}`);
+    if (!dryRun) {
+      mkdirpUndoable(dirname(abs), undo);
+      undo.push({ what: op.path, run: () => rmSync(abs, { force: true }) });
+      symlinkSync(op.target, abs);
+    }
+    return;
+  }
+  if (op.type === "copyDir") {
+    const est = { bak: null, escrito: false };
+    if (!dryRun) {
+      mkdirpUndoable(dirname(abs), undo); // antes que lo demás: al deshacer, las carpetas se quitan las últimas
+      if (exists) est.bak = backup(abs, stamp);
+      undo.push({ what: op.path, run: () => restaurar(abs, est) });
+      est.escrito = true;
+      cpSync(op.from, abs, { recursive: true });
+    }
+    if (exists) say("↻", op.path, est.bak ? `copia en ${basename(est.bak)}` : "se guardaría copia");
+    else say("+", op.path);
+    return;
+  }
+  const content = op.type === "copyFile" ? origen : Buffer.from(op.content);
+  if (exists && readFileSync(abs).equals(content)) { say("=", op.path); return; }
+  if (exists && op.ifMissing) { say("!", op.path, "ya existe: no se toca; añade el hook a mano si lo quieres"); return; }
+  const est = { bak: null, escrito: false };
+  if (!dryRun) {
+    mkdirpUndoable(dirname(abs), undo);
+    if (exists) est.bak = backup(abs, stamp);
+    undo.push({ what: op.path, run: () => restaurar(abs, est) });
+    est.escrito = true;
+    writeFileSync(abs, content);
+  }
+  if (exists) say("↻", op.path, est.bak ? `copia en ${basename(est.bak)}` : "se guardaría copia");
+  else say("+", op.path);
+}
+
+/** Quita lo que escribió la operación y devuelve la copia que había antes, si la hubo. */
+function restaurar(abs, est) {
+  if (est.escrito) rmSync(abs, { recursive: true, force: true });
+  if (est.bak) renameSync(est.bak, abs);
 }
