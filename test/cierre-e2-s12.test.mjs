@@ -1,7 +1,8 @@
 // TP-1218-E2 S12: temporales exclusivos del lock y del cierre.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, lstatSync } from "node:fs";
+import fs, { mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, lstatSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import * as project from "../src/project.mjs";
 import { prunePending } from "../src/session.mjs";
@@ -30,6 +31,29 @@ test("S12 writeAtomicExclusive: si el temporal ya existe falla sin seguirlo ni b
   assert.equal(readFileSync(fuera, "utf8"), "ORIGINAL");
   assert.equal(readFileSync(dest, "utf8"), "VIEJO");
   assert.equal(lstatSync(tmpAjeno).isSymbolicLink(), true, "limpió un temporal que no era suyo");
+});
+
+test("S12 writeAtomicExclusive: el nombre del temporal lleva sufijo aleatorio y se abre en modo exclusivo", () => {
+  const cwd = tmp();
+  const f = /** @type {any} */ (fs);
+  const orig = f.openSync;
+  /** @type {Array<[string, string]>} */
+  const abiertos = [];
+  f.openSync = (/** @type {any[]} */ ...a) => { abiertos.push([String(a[0]), String(a[1])]); return orig(...a); };
+  syncBuiltinESMExports();
+  try {
+    project.writeAtomicExclusive(join(cwd, "d.txt"), "uno");
+    project.writeAtomicExclusive(join(cwd, "d.txt"), "dos");
+  } finally {
+    f.openSync = orig;
+    syncBuiltinESMExports();
+  }
+  assert.equal(abiertos.length, 2);
+  assert.notEqual(abiertos[0][0], abiertos[1][0], "dos escrituras usaron el mismo nombre de temporal");
+  for (const [ruta, modo] of abiertos) {
+    assert.match(ruta, /\.d\.txt\.tmp-\d+-[0-9a-f]{12}$/);
+    assert.equal(modo, "wx");
+  }
 });
 
 test("S12 writeAtomicExclusive: si el rename falla borra su propio temporal", () => {

@@ -53,7 +53,7 @@ test("S9 audit --pack: si tar falla al extraer no se audita un paquete vacío", 
   writeFileSync(denylist, "DATO-PRIVADO\n");
   const r = audit(denylist, packFalso(dir, { tar: "#!/bin/sh\nexit 1\n" }), ["--pack"], repoLimpio(dir));
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /no se pudo extraer/);
+  assert.match(r.stderr, /tar falló/);
   assert.doesNotMatch(r.stdout, /audit: limpio/);
 });
 
@@ -63,7 +63,8 @@ test("S9 audit --pack: si tar no falla pero no sale la carpeta package tampoco s
   writeFileSync(denylist, "DATO-PRIVADO\n");
   const r = audit(denylist, packFalso(dir, { tar: "#!/bin/sh\nexit 0\n" }), ["--pack"], repoLimpio(dir));
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /no se pudo extraer/);
+  assert.match(r.stderr, /falta la carpeta package/);
+  assert.doesNotMatch(r.stdout, /audit: limpio/);
 });
 
 test("Q4 audit en carpeta: el aviso no repite el contenido detectado", () => {
