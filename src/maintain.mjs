@@ -109,7 +109,7 @@ export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, h
     if (sinAgentes) plan.push(sinAgentes);
     if (plan.length) log(plan.join("\n"));
     if (reinstall) log(`↻ --reinstall: si la copia de ${id} difiere de la aprobada, se reemplaza y la anterior se conserva en .agents/.tk-backup/; una global distinta nunca se sobrescribe.`);
-    const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now });
+    const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, refreshAgents: (lock) => refreshAgentsPublic(cwd, lock, catalog, version) });
     if (dryRun) return { changed: false, results: out.results, code: out.code };
     const fresh = readLock(cwd);
     let entry = fresh.skills.find((x) => x.id === id);

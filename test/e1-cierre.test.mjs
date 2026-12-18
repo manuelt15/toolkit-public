@@ -3,13 +3,54 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, readdirSync, symlinkSync, statSync,
+  mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, readdirSync, symlinkSync, statSync, rmSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { activateExternal, findIncompleteTransactions } from "../src/external-activate.mjs";
-import { tmp, entradaAprobada, escribirArbol, skillFiles } from "./external-fixtures.mjs";
+import { configFromFlags, execute } from "../src/new.mjs";
+import { addSkill } from "../src/maintain.mjs";
+import { tmp, entradaAprobada, escribirArbol, skillFiles, fakeRunner } from "./external-fixtures.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const MAINT = { root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk" };
+const quiet = () => {};
+// El catálogo real ya trae pins aprobados: estos tests ejercitan la maquinaria con pins de fixture (huella calculada
+// sobre ficheros de prueba), así que parten de una copia del real sin revisión ni integridad.
+const real = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
+for (const s of Object.values(real.skills)) if (s.modo === "automatica") { delete s.revision; delete s.integridad; }
+function fx(ids, extra = /** @type {any} */ ({})) {
+  const c = structuredClone(real);
+  for (const id of ids) {
+    const r = real.skills[id];
+    const e = entradaAprobada({ id, repo: r.repo, ruta: r.ruta, scope: r.scope, nivel: extra[id]?.nivel ?? r.nivel, files: extra[id]?.files });
+    c.skills[id] = { ...r, ...e };
+  }
+  return c;
+}
+// Runner falso que sirve a varios ids (lee --skill del argv); `antes(spec)` permite alterar el proyecto en pleno proceso
+function runnerPara(catalog, antes = undefined) {
+  const calls = [];
+  const r = (spec) => {
+    calls.push(spec);
+    antes?.(spec);
+    const id = spec.argv[spec.argv.indexOf("--skill") + 1];
+    return fakeRunner(catalog.skills[id], {})(spec);
+  };
+  r.calls = calls;
+  return r;
+}
+const config = (catalog) => configFromFlags(catalog,
+  { preset: "landing", modules: ["testing"], options: {}, skills: ["tdd"], alsoInProject: [], description: "Web de prueba", design: { kind: "reference" } },
+  { agents: AGENTES_DET, globalSkills: {} }, { chosen: null });
+const montarProyecto = (cwd, catalog, o = /** @type {any} */ ({})) => execute(config(catalog), catalog, { cwd, ...MAINT, dryRun: false, log: quiet, now: NOW, ...o });
+const agregar = (cwd, home, catalog, id, o = /** @type {any} */ ({})) => addSkill(cwd, id, { catalog, ...MAINT, globalSkills: {}, home, log: quiet, now: NOW, ...o });
+const lockDe = (cwd) => JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));
+const entrada = (cwd, id) => lockDe(cwd).skills.find((s) => s.id === id);
+const leer = (p) => readFileSync(p, "utf8");
 
 const AGENTES = ["claude-code", "codex", "hermes-agent"];
+const AGENTES_DET = AGENTES;
 const NOW = () => new Date("2026-12-18T12:00:00.000Z");
 
 /** Un proyecto, un HOME y una skill ya "preparada" (verificada) en una carpeta aparte. */
@@ -110,4 +151,65 @@ test("S1: una copia anterior anotada en un diario con una ruta que no es de .tk-
   assert.equal(findIncompleteTransactions(cwd)[0].backup, null);
   writeFileSync(join(cwd, ".agents/.tk-tx/x.lock/journal.json"), JSON.stringify({ id: "x", phase: "swapping", backup: ".agents/.tk-backup/x-2026" }));
   assert.equal(findIncompleteTransactions(cwd)[0].backup, ".agents/.tk-backup/x-2026");
+});
+
+// ── S4: el inventario (lock, pending.md y AGENTS.md) entra en la confirmación: o todo, o la skill se revierte ──
+
+// Proyecto montado con tdd pendiente; devuelve las rutas y un `fuera` con un fichero que nadie debe tocar
+function proyectoPendiente() {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-"), fuera = tmp("toolkit-e1-fuera-");
+  montarProyecto(cwd, cat, { home });
+  const externo = join(fuera, "ajeno.md");
+  writeFileSync(externo, "no tocar\n");
+  return { cat, cwd, home, externo };
+}
+const sinSkillActiva = (cwd) => {
+  assert.ok(!existsSync(join(cwd, ".agents/skills/tdd")), "la copia activada se retiró");
+  assert.ok(!existsSync(join(cwd, ".hermes/skills/tdd")), "y su enlace");
+  assert.ok(!existsSync(join(cwd, ".agents/.tk-tx")), "sin reservas ni diarios");
+};
+
+test("S4: si AGENTS.md no se puede reescribir al confirmar, la skill se revierte: lock como estaba y pending.md con la skill aún pendiente", () => {
+  const { cat, cwd, home, externo } = proyectoPendiente();
+  const lockAntes = leer(join(cwd, "toolkit.lock.json"));
+  const runner = runnerPara(cat, () => { rmSync(join(cwd, "AGENTS.md")); symlinkSync(externo, join(cwd, "AGENTS.md")); });
+  assert.throws(() => agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner }), /sale del proyecto/);
+  assert.equal(runner.calls.length, 1);
+  sinSkillActiva(cwd);
+  assert.equal(leer(join(cwd, "toolkit.lock.json")), lockAntes, "el lock sigue diciendo pendiente");
+  assert.equal(entrada(cwd, "tdd").estado, "pendiente");
+  assert.match(leer(join(cwd, "memory/pending.md")), /- (Instalar|Reintentar) la skill `tdd`: /, "sigue apuntada como pendiente (con su reintento)");
+  assert.deepEqual([entrada(cwd, "tdd").revision, entrada(cwd, "tdd").hash, entrada(cwd, "tdd").instalado], [null, null, null]);
+  assert.equal(leer(externo), "no tocar\n");
+});
+
+test("S4: si pending.md no se puede reescribir al confirmar, la skill se revierte y el lock no la da por instalada", () => {
+  const { cat, cwd, home, externo } = proyectoPendiente();
+  const lockAntes = leer(join(cwd, "toolkit.lock.json"));
+  const runner = runnerPara(cat, () => { rmSync(join(cwd, "memory/pending.md")); symlinkSync(externo, join(cwd, "memory/pending.md")); });
+  assert.throws(() => agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner }), /sale del proyecto/);
+  sinSkillActiva(cwd);
+  assert.equal(leer(join(cwd, "toolkit.lock.json")), lockAntes);
+  assert.equal(leer(externo), "no tocar\n");
+});
+
+test("S4: lo mismo con tk new: si el inventario no se puede dejar coherente, la skill no queda activa ni anotada como instalada", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-"), fuera = tmp("toolkit-e1-fuera-");
+  const externo = join(fuera, "ajeno.md");
+  writeFileSync(externo, "no tocar\n");
+  const runner = runnerPara(cat, () => { rmSync(join(cwd, "memory/pending.md")); symlinkSync(externo, join(cwd, "memory/pending.md")); });
+  assert.throws(() => montarProyecto(cwd, cat, { home, consent: "proyecto", runner }), /sale del proyecto/);
+  sinSkillActiva(cwd);
+  assert.equal(entrada(cwd, "tdd").estado, "pendiente");
+  assert.equal(leer(externo), "no tocar\n");
+});
+
+test("S4: con todo en orden, al confirmar el inventario ya está completo (lock, pending.md y AGENTS.md) sin pasos posteriores", () => {
+  const { cat, cwd, home } = proyectoPendiente();
+  agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner: runnerPara(cat) });
+  assert.equal(entrada(cwd, "tdd").estado, "instalada");
+  assert.doesNotMatch(leer(join(cwd, "memory/pending.md")), /skill `tdd`/);
+  assert.doesNotMatch(leer(join(cwd, "AGENTS.md")), /`tdd`: .*pendiente/);
 });

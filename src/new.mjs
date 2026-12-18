@@ -133,7 +133,7 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
   log(`  ${dryRun ? "·" : "+"} git: ${config.identity ? `identidad ${config.identity.label} (${config.identityReason})` : "sin fijar identidad (queda en pending.md)"}`);
 
   // 3. Externas: solo lo aprobado en el catálogo y autorizado con --install; un resultado por paso
-  const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now });
+  const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, refreshAgents: (lock) => refreshAgentsPublic(cwd, lock, catalog, version) });
   if (!dryRun) { const warn = refreshAgentsPublic(cwd, readLockFile(cwd), catalog, version); if (warn) log(`  ! ${warn}`); }
   return { steps, manual: config.manual, results: out.results, code: out.code };
 }

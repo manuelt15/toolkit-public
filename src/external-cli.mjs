@@ -2,11 +2,11 @@
 // el plan antes de ejecutar nada, el valor de --install, la ejecución con informe y el inventario.
 // No lanza procesos por su cuenta: todo pasa por runApproved (src/external.mjs), que reconstruye los
 // argumentos desde el catálogo aprobado y exige consentimiento.
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENTS, consentAllows, runApproved, summarizeResults, exitCodeFor, knownAgents } from "./external.mjs";
 import { SKILLS_VERSION } from "./external-stage.mjs";
-import { readLockFile, writeLockAtomic, installedLockEntry, updateExternalPending, pendingInstallLine } from "./project.mjs";
+import { readLockFile, writeLockAtomic, installedLockEntry, updateExternalPending, pendingInstallLine, resolveInside } from "./project.mjs";
 
 const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", "hermes-agent": "Hermes" };
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
@@ -136,19 +136,49 @@ export const upsertSkill = (lock, entry) => {
 };
 const upsert = upsertSkill;
 
+// Texto de ficheros del proyecto antes de tocarlos (solo ficheros regulares dentro del proyecto) y su restauración.
+function snapshotFiles(cwd, rels) {
+  return rels.map((rel) => {
+    try {
+      const p = resolveInside(cwd, rel);
+      return { rel, text: lstatSync(p).isFile() ? readFileSync(p, "utf8") : null };
+    } catch { return { rel, text: null }; }
+  });
+}
+function restoreFiles(cwd, snap) {
+  for (const { rel, text } of snap) {
+    if (text === null) continue;
+    try {
+      const p = resolveInside(cwd, rel);
+      if (readFileSync(p, "utf8") !== text) writeFileSync(p, text);
+    } catch { /* no se pudo tocar (enlace, ruta de fuera): lo que no se escribió no hay que devolverlo */ }
+  }
+}
+
 /**
  * Ejecuta lo autorizado, informa de cada paso y deja el inventario (toolkit.lock.json y pending.md) con el
  * resultado final. El plan ya se ha enseñado antes (formatPlan); aquí solo se ejecuta y se resume.
  * @returns {{ results: any[], summary: any, code: number }}
  */
-export function installExternals({ steps, catalog, cwd, home, consent = "ninguno", dryRun = false, reinstall = false, runner = undefined, log = /** @type {(l: string) => void} */ (() => {}), now = undefined }) {
+export function installExternals({ steps, catalog, cwd, home, consent = "ninguno", dryRun = false, reinstall = false, runner = undefined, log = /** @type {(l: string) => void} */ (() => {}), now = undefined, refreshAgents = undefined }) {
   const installer = `skills@${SKILLS_VERSION}`;
   const hasLock = existsSync(join(cwd, "toolkit.lock.json"));
-  // Se llama con la skill ya activada y verificada: si no se puede guardar, runApproved la revierte
+  // Se llama con la skill ya activada y verificada, ANTES de confirmarla: el inventario (lock, pending.md y el bloque
+  // de AGENTS.md) forma parte de la confirmación. Si cualquier paso falla se devuelve lo que se tocó a su estado
+  // anterior y se relanza: runApproved revierte entonces la skill, sin dejarla activa con un inventario a medias.
   const persist = (result) => {
-    const lock = readLockFile(cwd);
-    upsert(lock, installedLockEntry(catalog.skills[result.id], result, installer));
-    writeLockAtomic(cwd, lock);
+    const snap = snapshotFiles(cwd, ["toolkit.lock.json", "memory/pending.md"]);
+    try {
+      const lock = readLockFile(cwd);
+      upsert(lock, installedLockEntry(catalog.skills[result.id], result, installer));
+      writeLockAtomic(cwd, lock);
+      updateExternalPending(cwd, { drop: [result.id] });
+      const warn = refreshAgents?.(lock); // el último: si falla, no ha escrito nada
+      if (warn) log(`! ${warn}`);
+    } catch (e) {
+      restoreFiles(cwd, snap);
+      throw e;
+    }
   };
   const results = runApproved(steps, { catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, persist: dryRun ? undefined : persist });
 
