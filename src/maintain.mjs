@@ -386,7 +386,21 @@ export function neutralizarTk(command) {
   return sustituirArranque(command, "true");
 }
 
-export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true, tkBin = null, home = null, globalSkills = null }) {
+/**
+ * Todo lo que imprime doctor sale saneado: sin secuencias de escape ni caracteres de control o invisibles. Muchas líneas
+ * llevan texto que viaja con el repo (lock, nombres de carpetas, diarios, hooks) y se muestra en una terminal.
+ * @param {{ errors: string[], warnings: string[], fixed: string[], ok: string[] }} res
+ */
+function sanearDiagnostico(res) {
+  for (const k of /** @type {const} */ (["errors", "warnings", "fixed", "ok"])) res[k] = res[k].map((l) => sanitizeOutput(l, 4000));
+  return res;
+}
+
+export function doctor(cwd, opts) {
+  return sanearDiagnostico(doctorSinSanear(cwd, opts));
+}
+
+function doctorSinSanear(cwd, { catalog, root, version, fix = false, hasTk = true, tkBin = null, home = null, globalSkills = null }) {
   const res = { errors: [], warnings: [], fixed: [], ok: [] };
   let lock;
   try { lock = readLock(cwd); } catch (e) { res.errors.push(e.message); return res; }
