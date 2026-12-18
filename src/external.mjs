@@ -169,9 +169,13 @@ export function runApproved(steps, options = {}) {
       if (persist) {
         try { persist(result, step); } catch (e) {
           if (Array.isArray(e?.incoherent) && e.incoherent.length) {
-            // No se pudo devolver el inventario a su estado: la skill no se toca y la reserva con su diario quedan de evidencia
-            act.retain(e.incoherent);
-            const reason = `No se pudo guardar el registro de ${entry.id}: ${e.message}. La skill queda como estaba y la reserva y el diario de .agents/.tk-tx/ se conservan como evidencia (tk doctor los muestra).`;
+            // No se pudo devolver el inventario a su estado: la skill no se toca y la reserva con su diario quedan de evidencia.
+            // Si retain no pudo actualizar el diario, el llamador lo sabe y no anuncia que quedó evidencia.
+            const kept = act.retain(e.incoherent);
+            const evidencia = kept?.retained === false
+              ? `Tampoco se pudo anotar el inventario incoherente en el diario de la reserva (${kept.reason ?? "error al actualizar el diario"}): revisa ${entry.id} y .agents/.tk-tx/ a mano.`
+              : "La skill queda como estaba y la reserva y el diario de .agents/.tk-tx/ se conservan como evidencia (tk doctor los muestra).";
+            const reason = `No se pudo guardar el registro de ${entry.id}: ${e.message}. ${evidencia}`;
             log(`✗ ${entry.id}: ${reason}`);
             done("failed", reason, { code: "persist" });
             continue;

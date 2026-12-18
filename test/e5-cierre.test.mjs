@@ -141,3 +141,46 @@ test("E5-2: el rollback no borra una carpeta creada por applyOps si fue sustitui
   assert.match(error.message, /carpeta/, error.message);
   assert.equal(existe(dir), true, "el rollback borró la carpeta nueva que no era la suya");
 });
+
+test("E5-3: si no se puede leer un fichero del inventario al tomar la copia, se aborta sin tocar nada y se revierte la skill", () => {
+  const { cat, cwd, home } = proyecto();
+  const lock = join(cwd, "toolkit.lock.json");
+  const lockAntes = readFileSync(lock);
+  let lecturas = 0;
+  const restaura = parchea("readFileSync", (orig) => (/** @type {any} */ p, /** @type {any[]} */ ...r) => {
+    if (String(p) === lock && ++lecturas === 2) throw Object.assign(new Error("EACCES: no se puede leer"), { code: "EACCES" });
+    return orig(p, ...r);
+  });
+  let out;
+  try { out = agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner: runnerPara(cat), log: () => {} }); } finally { restaura(); }
+  assert.equal(out.results[0].status, "failed", JSON.stringify(out.results[0]));
+  assert.match(out.results[0].reason, /copia fiable/, out.results[0].reason);
+  assert.match(out.results[0].reason, /toolkit\.lock\.json/, out.results[0].reason);
+  assert.equal(existe(join(cwd, ".agents/skills/tdd")), false, "la skill activada debía revertirse");
+  assert.deepEqual(readFileSync(lock), lockAntes);
+});
+
+test("E5-3: si retain no puede actualizar el diario, el resultado no anuncia que quedo evidencia", () => {
+  const { cat, cwd, home } = proyecto();
+  let renombresLock = 0;
+  let falloAgents = 0;
+  const restauraWrite = parchea("writeFileSync", (orig) => (/** @type {any} */ destino, /** @type {any} */ datos, /** @type {any[]} */ ...r) => {
+    const texto = typeof datos === "string" ? datos : Buffer.isBuffer(datos) ? datos.toString("utf8") : "";
+    if (!falloAgents && texto.includes("<!-- toolkit:public")) { falloAgents = 1; throw Object.assign(new Error("EIO: fallo simulado"), { code: "EIO" }); }
+    return orig(destino, datos, ...r);
+  });
+  const restauraRename = parchea("renameSync", (orig) => (/** @type {any} */ a, /** @type {any} */ b) => {
+    if (String(b).endsWith("toolkit.lock.json") && ++renombresLock === 2) throw Object.assign(new Error("EROFS: solo lectura simulado"), { code: "EROFS" });
+    if (String(b).endsWith("journal.json") && renombresLock >= 2) throw Object.assign(new Error("EIO: diario simulado"), { code: "EIO" });
+    return orig(a, b);
+  });
+  let out;
+  try { out = agregar(cwd, home, cat, "tdd", { consent: "proyecto", runner: runnerPara(cat), log: () => {} }); }
+  finally { restauraRename(); restauraWrite(); }
+  const r = out.results[0];
+  assert.equal(r.status, "failed");
+  assert.match(r.reason, /incoherente/);
+  assert.match(r.reason, /toolkit\.lock\.json/);
+  assert.doesNotMatch(r.reason, /se conservan como evidencia/, r.reason);
+  assert.match(r.reason, /diario/, r.reason);
+});
