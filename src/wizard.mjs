@@ -1,8 +1,7 @@
 // Wizard interactivo. Solo recoge decisiones y devuelve la misma config que configFromFlags:
 // todo lo que escribe lo hace execute(), igual que en modo --yes.
 import * as p from "@clack/prompts";
-import { existsSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { checkDesignFile } from "./design.mjs";
 import { resolveModules } from "./plan.mjs";
 import { skillChoices, resolveSkills, today } from "./new.mjs";
 import { chooseMany } from "./selector.mjs";
@@ -117,10 +116,12 @@ export async function runWizard(catalog, detected, identity) {
     design = { kind, value: null };
     if (kind === "file" || kind === "tokens") {
       const path = ask(await p.text({
-        message: "Ruta del fichero",
-        validate: (v) => (!v || !existsSync(resolve(v)) || statSync(resolve(v)).isDirectory() ? "No encuentro ese fichero" : undefined),
+        message: kind === "file" ? "Ruta del fichero .md" : "Ruta del fichero de tokens (JSON, CSS...)",
+        validate: (v) => { try { checkDesignFile(v, process.cwd(), kind); return undefined; } catch (e) { return e.message; } },
       }));
-      design.value = resolve(path);
+      const elegido = checkDesignFile(path, process.cwd(), kind);
+      p.log.info(`Se copiará ${elegido.real} a ${kind === "file" ? "DESIGN.md" : "design/"}`);
+      design.value = elegido.abs;
     } else if (kind === "figma") {
       design.value = ask(await p.text({ message: "Enlace de Figma", validate: (v) => (/^https:\/\/(www\.)?figma\.com\//.test(v ?? "") ? undefined : "Tiene que ser un enlace de figma.com") }));
     }

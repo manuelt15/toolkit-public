@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import {
   existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync,
-  renameSync, symlinkSync, readlinkSync, lstatSync, appendFileSync, realpathSync,
+  renameSync, symlinkSync, readlinkSync, lstatSync, appendFileSync, realpathSync, statSync,
 } from "node:fs";
 import { join, dirname, basename, extname, relative, sep } from "node:path";
 
@@ -213,9 +213,9 @@ export function resolveInside(cwd, rel, { realpath = realpathSync } = {}) {
       // realpath da ENOENT también con un enlace roto: la escritura crearía su destino. Se rechaza
       let st = null;
       try { st = lstatSync(base); } catch { /* no existe de verdad: se sube al padre */ }
-      if (st?.isSymbolicLink()) throw new Error(`${rel} atraviesa un enlace roto (${base}). No se escribe ahí.`);
+      if (st?.isSymbolicLink()) throw new Error(`${rel} atraviesa un enlace roto (${base}). No se escribe ahí.`, { cause: e });
       const parent = dirname(base);
-      if (parent === base) throw new Error(`${rel} no se puede resolver dentro de ${root}. No se escribe ahí.`);
+      if (parent === base) throw new Error(`${rel} no se puede resolver dentro de ${root}. No se escribe ahí.`, { cause: e });
       tail = [basename(base), ...tail];
       base = parent;
     }
@@ -228,6 +228,18 @@ export function applyOps(cwd, ops, { dryRun = false, stamp }) {
   const say = (sym, path, note = "") => report.push(`  ${sym} ${path}${note ? `  (${note})` : ""}`);
   // Se resuelven todas las rutas antes de escribir nada: o el proyecto entero o nada
   const destinos = ops.map((op) => resolveInside(cwd, op.path));
+  // Y se leen todos los orígenes: un origen ilegible falla aquí, no con medio proyecto ya escrito.
+  // Límite: un fallo de disco o permisos DURANTE la escritura sigue dejando lo ya escrito (no hay rollback);
+  // los ficheros reemplazados conservan su copia .bak-toolkit-*.
+  const origenes = ops.map((op) => {
+    try {
+      if (op.type === "copyFile") return readFileSync(op.from);
+      if (op.type === "copyDir" && !statSync(op.from).isDirectory()) throw new Error("no es una carpeta");
+    } catch (e) {
+      throw new Error(`${op.path}: no se puede leer el origen ${op.from} (${e.code ?? e.message}). No se escribe nada.`, { cause: e });
+    }
+    return null;
+  });
   for (const [i, op] of ops.entries()) {
     const abs = destinos[i];
     const exists = existsSync(abs) || (() => { try { lstatSync(abs); return true; } catch { return false; } })();
@@ -259,7 +271,7 @@ export function applyOps(cwd, ops, { dryRun = false, stamp }) {
       if (!dryRun) { mkdirSync(dirname(abs), { recursive: true }); cpSync(op.from, abs, { recursive: true }); }
       continue;
     }
-    const content = op.type === "copyFile" ? readFileSync(op.from) : Buffer.from(op.content);
+    const content = op.type === "copyFile" ? origenes[i] : Buffer.from(op.content);
     if (exists && readFileSync(abs).equals(content)) { say("=", op.path); continue; }
     if (exists && op.ifMissing) { say("!", op.path, "ya existe: no se toca; añade el hook a mano si lo quieres"); continue; }
     if (exists) say("↻", op.path, dryRun ? "se guardaría copia" : `copia en ${backup(abs, stamp)}`);

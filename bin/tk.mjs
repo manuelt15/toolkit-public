@@ -2,13 +2,14 @@
 // CLI del toolkit (comando `tk`).
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname, resolve, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { detect, detectGlobalSkills } from "../src/detect.mjs";
 import { detectIdentities, pickIdentity } from "../src/identity.mjs";
 import { configFromFlags, execute, folderIsSafe } from "../src/new.mjs";
 import { externalSteps } from "../src/external.mjs";
+import { checkDesignFile, designKindOf } from "../src/design.mjs";
 import { startBrief, close, commitClose } from "../src/session.mjs";
 import { today } from "../src/new.mjs";
 import { listSkills, addSkill, removeSkill, doctor } from "../src/maintain.mjs";
@@ -50,12 +51,18 @@ Sin teclado (CI, VM, la skill nuevo-proyecto): --preset y --yes o --dry-run.
   -h, --help
   -v, --version`;
 
-function designFromFlag(v) {
+function designFromFlag(v, cwd) {
   if (!v) return null;
   if (v === "reference") return { kind: "reference", value: null };
   if (/^https:\/\/(www\.)?figma\.com\//.test(v)) return { kind: "figma", value: v };
-  const abs = resolve(v);
-  return { kind: abs.endsWith(".md") ? "file" : "tokens", value: abs };
+  // Se valida antes de escribir nada. Quien pasa la ruta la consiente (aunque esté fuera del
+  // proyecto), así que se enseña la ruta real que se copia.
+  let r;
+  const kind = designKindOf(v);
+  try { r = checkDesignFile(v, cwd, kind); } catch (e) { throw new Error(`--design: ${e.message}. No se escribe nada.`, { cause: e }); }
+  const destino = kind === "file" ? "DESIGN.md" : `design/tokens${extname(r.abs) || ".txt"}`;
+  console.log(`Diseño: se copia ${r.real} a ${destino}`);
+  return { kind, value: r.abs };
 }
 
 async function main(argv) {
@@ -173,7 +180,7 @@ async function main(argv) {
     skills: values.skills.split(",").filter(Boolean),
     alsoInProject: values["also-in-project"].split(",").filter(Boolean),
     description: values.description,
-    design: designFromFlag(values.design),
+    design: designFromFlag(values.design, cwd),
   }, detected, identity);
   config.profile = profile;
   console.log(`${dryRun ? "Plan (dry-run: no se escribe nada)" : "Aplicando"} en ${detected.folder.empty ? "carpeta vacía" : "carpeta con contenido"}:`);
