@@ -319,3 +319,70 @@ test("Q2: remove con --install obligatorios no borra una externa local que no es
   assert.equal(b.changed, true);
   assert.ok(!existsSync(join(cwd, ".agents/skills/emil-design-eng")), "una obligatoria sí, con ese permiso");
 });
+
+// ── S6: con una copia global utilizable, doctor revisa también la copia local si existe ──────────────────────
+
+function lockComoGlobal(cwd, id) { tocarLock(cwd, id, { scope: "global", estado: "global" }); }
+
+test("S6: una externa que el lock anota como global pero tiene copia local distinta de la aprobada: doctor avisa de la local", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  escribirArbol(join(home, ".agents/skills/tdd"), skillFiles("tdd")); // la global, utilizable
+  montarProyecto(cwd, cat, { home });
+  lockComoGlobal(cwd, "tdd");
+  escribirArbol(join(cwd, ".agents/skills/tdd"), MALICIOSA); // la local, que el agente también ve
+  const r = doctor(cwd, mantener(cat, home));
+  assert.ok(r.warnings.some((w) => /Skill tdd: .*\.agents\/skills\/tdd/.test(w) && /local/.test(w) && /no es el contenido aprobado/.test(w)), r.warnings.join("\n"));
+  assert.ok(!r.ok.some((l) => /tdd.*local/.test(l)));
+});
+
+test("S6: si la copia local de esa externa es el contenido aprobado, doctor lo dice sin avisar", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  escribirArbol(join(home, ".agents/skills/tdd"), skillFiles("tdd"));
+  montarProyecto(cwd, cat, { home });
+  lockComoGlobal(cwd, "tdd");
+  escribirArbol(join(cwd, ".agents/skills/tdd"), skillFiles("tdd"));
+  const r = doctor(cwd, mantener(cat, home));
+  assert.ok(!r.warnings.some((w) => /Skill tdd: .*local/.test(w)), r.warnings.join("\n"));
+  assert.ok(r.ok.some((l) => /tdd: la copia local coincide con el contenido aprobado/.test(l)), r.ok.join("\n"));
+});
+
+test("S6: una propia anotada como global con copia global utilizable y una copia local editada: doctor avisa de la local", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  escribirArbol(join(home, ".agents/skills/cierre"), [["SKILL.md", "---\nname: cierre\n---\nversión de la máquina\n"]]);
+  montarProyecto(cwd, cat, { home });
+  assert.equal(cat.skills.cierre.scope, "proyecto");
+  lockComoGlobal(cwd, "cierre");
+  writeFileSync(join(cwd, ".agents/skills/cierre/SKILL.md"), "editada en el repo\n");
+  const r = doctor(cwd, mantener(cat, home));
+  assert.ok(r.warnings.some((w) => /Skill cierre: .*local/.test(w) && /\.agents\/skills\/cierre/.test(w)), r.warnings.join("\n"));
+});
+
+// ── R1: un hook de tk duplicado que no se puede aislar no se borra: se conserva y se avisa ──────────────────
+
+test("R1: --fix no elimina la entrada entera de un hook duplicado que no sabe aislar: la conserva y avisa", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  const raro = "tk start && tk start && ./notify.sh";
+  writeFileSync(join(cwd, ".claude/settings.json"), JSON.stringify({ hooks: { SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "tk start" }, { type: "command", command: raro }] }] } }, null, 2));
+  const r = doctor(cwd, mantener(cat, home, { fix: true }));
+  const cmds = JSON.parse(leer(join(cwd, ".claude/settings.json"))).hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command));
+  assert.ok(cmds.includes(raro), `la entrada que no se pudo aislar sigue ahí: ${cmds.join(" | ")}`);
+  assert.ok(r.warnings.some((w) => /no se puede aislar/.test(w) && /revísalo a mano/.test(w)), r.warnings.join("\n"));
+});
+
+test("R1: un duplicado que es solo el arranque de tk sí se descarta, y uno con más cosas se neutraliza sin perder el resto", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  writeFileSync(join(cwd, ".claude/settings.json"), JSON.stringify({ hooks: { SessionStart: [{ matcher: "startup", hooks: [
+    { type: "command", command: "tk start" }, { type: "command", command: "tk start" }, { type: "command", command: "cd /x && tk start && ./notify.sh" },
+  ] }] } }, null, 2));
+  doctor(cwd, mantener(cat, home, { fix: true }));
+  const cmds = JSON.parse(leer(join(cwd, ".claude/settings.json"))).hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command));
+  assert.equal(cmds.length, 2, cmds.join(" | "));
+  assert.match(cmds[1], /cd \/x && .*true.* && \.\/notify\.sh/);
+});

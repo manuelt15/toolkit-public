@@ -264,6 +264,27 @@ function checkExternalCopy(res, s, cat, dir, full) {
   }
 }
 
+// Una skill anotada como global (con copia global utilizable) que ADEMÁS tiene copia local: los agentes ven las dos, así
+// que la local también se comprueba (propia: contra lo que reparte tk; externa: contra el contenido aprobado).
+function checkLocalBesideGlobal(res, cwd, root, s, cat) {
+  const rel = `.agents/skills/${s.id}`;
+  const dir = join(cwd, rel);
+  let st;
+  try { st = lstatSync(dir); } catch { return; }
+  const aviso = (motivo) => res.warnings.push(`Skill ${s.id}: además de la copia global hay una copia local en ${rel} (el agente ve las dos) y ${motivo}`);
+  if (st.isSymbolicLink() || !st.isDirectory()) return aviso("no es una carpeta real; tk no la comprueba");
+  if (cat.origen === "propia") {
+    if (hashDir(dir) === hashDir(join(root, "assets/skills", s.id))) res.ok.push(`${s.id}: la copia local coincide con la que reparte tk`);
+    else aviso("no es la que reparte tk (editada a mano o de otra versión); doctor no la pisa");
+    return;
+  }
+  const pin = approvedPin(cat);
+  let disco = null;
+  try { disco = hashExternalDirV1(dir); } catch { /* árbol no admitido: no coincide */ }
+  if (pin && disco === pin.integridad) res.ok.push(`${s.id}: la copia local coincide con el contenido aprobado (tk no afirma quién ni cuándo la instaló)`);
+  else aviso(`no es el contenido aprobado del catálogo${pin ? "" : " (esta versión de tk no tiene una revisión aprobada para ella)"}`);
+}
+
 // Copias globales de una externa: coincidencia con lo aprobado, conflicto entre copias y huellas no verificables.
 function checkGlobalExternalCopies(res, s, cat, copias, home) {
   const vistas = new Map(); // ruta real -> { rel, h }
@@ -330,13 +351,15 @@ function sustituirArranque(command, reemplazo) {
   return [...parts.slice(0, from), block, ...parts.slice(to + 1)].join("");
 }
 
+const soloArranque = (command) => { const whole = command.trim(); return TK_START.test(whole) || TK_WRAPPED.test(whole); };
+
 /**
  * Deja el comando sin arrancar tk, conservando lo que hubiera alrededor (`cd`, `&& ./notify.sh`).
- * Devuelve null si el comando era solo el arranque: ahí no hay nada que conservar y se descarta.
+ * Devuelve null si no se puede aislar la llamada (no hay una única invocación reconocible); quien llama distingue
+ * ese caso de «el comando era solo el arranque» con soloArranque: ahí no hay nada que conservar y se descarta.
  */
 export function neutralizarTk(command) {
-  const whole = command.trim();
-  if (TK_START.test(whole) || TK_WRAPPED.test(whole)) return null;
+  if (soloArranque(command)) return null;
   return sustituirArranque(command, "true");
 }
 
@@ -373,9 +396,13 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   // anota como global; solo vale si esa copia global existe de verdad en esta máquina.
   // Lo declarado se restaura antes de escribir el lock: doctor no reescribe el ámbito de nadie.
   const declarado = new Map();
+  const globalAceptada = []; // anotadas como global con copia global utilizable aunque el catálogo las tenga de proyecto
   for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {
     const cat = catalog.skills[s.id].scope;
-    if (s.scope === cat || (s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) continue;
+    if (s.scope === cat || (s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) {
+      if (s.scope !== cat) globalAceptada.push(s);
+      continue;
+    }
     res.warnings.push(`Skill ${s.id}: el lock la anota como ${JSON.stringify(String(s.scope))} y el catálogo la tiene de ${cat}; se comprueba como de ${cat}`);
     declarado.set(s, s.scope);
     s.scope = cat;
@@ -418,6 +445,10 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
       res.warnings.push(`Skill ${s.id} pendiente de instalar${step ? (step.pinned ? `: tk la instala con tu permiso: ${retryCommand(step)}` : ` a mano: ${step.text}`) : " a mano"}`);
     }
   }
+
+  // Con una copia global utilizable el lock puede anotar la skill como global, pero el agente ve TAMBIÉN la copia local
+  // si existe: se revisan las dos.
+  for (const s of globalAceptada) checkLocalBesideGlobal(res, cwd, root, s, catalog.skills[s.id]);
 
   // Globales: viven fuera del repo y las instala otra herramienta, así que el lock solo puede
   // dar fe de lo que había en la máquina. Se avisa si ya no están o si no anotan de dónde salieron.
@@ -509,6 +540,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         const json = JSON.parse(text);
         let quitados = 0;
         let neutralizados = 0;
+        let sinAislar = 0;
         const vistos = new Map(); // matcher: si ya se quedó con un arranque
         for (const e of json.hooks.SessionStart ?? []) {
           const clave = e.matcher ?? "";
@@ -519,8 +551,10 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
             if (estado.arranque) {
               // No se descarta la entrada entera: si lleva algo más (`cd`, `&& ./notify.sh`),
               // se neutraliza solo la llamada a tk y el resto del comando sigue vivo.
+              if (soloArranque(h.command)) { quitados++; return false; }
               const resto = neutralizarTk(h.command);
-              if (resto === null) { quitados++; return false; }
+              // Si la llamada no se puede aislar, la entrada se conserva tal cual (puede llevar otras cosas): se avisa
+              if (resto === null) { sinAislar++; return true; }
               h.command = resto;
               neutralizados++;
               return true;
@@ -533,6 +567,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         writeFileSync(settings, JSON.stringify(json, null, 2) + "\n");
         const extra = neutralizados ? `, ${neutralizados} arranque(s) neutralizado(s) sin tocar el resto del comando` : "";
         res.fixed.push(`.claude/settings.json: un arranque de tk por matcher; ${quitados} copia(s) repetida(s) fuera${extra}, por ruta fija`);
+        if (sinAislar) res.warnings.push(`.claude/settings.json: no se puede aislar la llamada a tk en ${sinAislar} hook(s) repetido(s); se conservan tal cual, revísalo a mano`);
       }
       else res.warnings.push(`.claude/settings.json repite el arranque de tk ${repetido.length} veces en el matcher ${JSON.stringify(repetido[0].matcher)}; deja uno${hook ? `, por ${tkBin}` : ""}`);
     }
