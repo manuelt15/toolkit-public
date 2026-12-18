@@ -448,7 +448,12 @@ function applyOne(op, abs, origen, { dryRun, stamp, say, undo }) {
       symlinkSync(op.target, abs);
       // El borrado se registra DESPUÉS de crear el enlace (si symlinkSync falla, no hay nada suyo que quitar) y, al
       // deshacer, solo se borra si sigue siendo exactamente lo que se creó (mismo inodo, sigue siendo enlace y mismo destino).
-      const creado = lstatSync(abs);
+      let creado;
+      try { creado = lstatSync(abs); } catch (e) {
+        // El enlace se creó pero no se pudo confirmar su identidad: se registra como no confirmable para no anunciar una reversión completa.
+        undo.push({ what: op.path, run: () => { throw new Error("no se pudo confirmar la identidad del enlace creado: no se borra"); } });
+        throw e;
+      }
       undo.push({ what: op.path, run: () => {
         let st;
         try { st = lstatSync(abs); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT") return; throw e; } // ya no está: nada que borrar

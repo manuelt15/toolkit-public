@@ -213,3 +213,27 @@ test("E5-4: con .agents enlazado y sin la carpeta local, doctor avisa igualmente
   const r = doctor(cwd, mantener(cat, home));
   assert.ok(r.warnings.some((w) => /Skill grill-me: .*local/.test(w) && /enlace/.test(w)), r.warnings.join("\n"));
 });
+
+test("E5-5: si symlinkSync va bien y no se puede confirmar el enlace creado, el rollback no anuncia reversion completa", () => {
+  const cwd = tmp("toolkit-e5-");
+  const dir = join(cwd, ".claude");
+  mkdirSync(dir); // existe ya: applyOps no crea ninguna carpeta que pueda fallar al revertir
+  const enlace = join(dir, "skills");
+  let vistas = 0;
+  const restaura = parchea("lstatSync", (orig) => (/** @type {any} */ p, /** @type {any[]} */ ...r) => {
+    if (String(p) === enlace) {
+      vistas++;
+      if (vistas >= 2) throw Object.assign(new Error("EACCES: no se puede confirmar"), { code: "EACCES" });
+    }
+    return orig(p, ...r);
+  });
+  let error;
+  try {
+    applyOps(cwd, [{ type: "symlink", path: ".claude/skills", target: "../.agents/skills" }], { stamp: "t" });
+  } catch (e) { error = /** @type {any} */ (e); } finally { restaura(); }
+  assert.ok(error, "debía fallar");
+  assert.match(error.message, /NO se pudo revertir del todo/, error.message);
+  assert.match(error.message, /\.claude\/skills/, error.message);
+  assert.equal(lstatSync(enlace).isSymbolicLink(), true, "el enlace creado desapareció sin poder confirmar su identidad");
+  assert.equal(readlinkSync(enlace), "../.agents/skills");
+});
