@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { planSkills, resolveModules } from "./plan.mjs";
-import { buildOps, applyOps, hashDir } from "./project.mjs";
+import { buildOps, applyOps, hashDir, resolveInside } from "./project.mjs";
 import { globalSkillDir } from "./detect.mjs";
 import { externalSteps, runSteps, revisionOf } from "./external.mjs";
 
@@ -132,7 +132,7 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
     annotateGlobals();
     // Los tres ficheros que se reescriben tras instalar son de tipo "file": buildOps los crea con content.
     const fresh = /** @type {Array<{ path: string, content: string }>} */ (buildOps(config, catalog, { root, version, tkBin }).filter((o) => ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"].includes(o.path)));
-    for (const o of fresh) writeFileSync(join(cwd, o.path), o.content);
+    for (const o of fresh) writeFileSync(resolveInside(cwd, o.path), o.content);
   }
   for (const m of manual) log(`  · paso manual: ${m.text}`);
   return { steps, manual };

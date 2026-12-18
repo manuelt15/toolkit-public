@@ -2,12 +2,13 @@
 // ni siquiera cuando un enlace simbólico del repo apunta fuera. Enlaces reales en temporales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { applyOps, isInside, resolveInside } from "../src/project.mjs";
 import { addSkill } from "../src/maintain.mjs";
+import { configFromFlags, execute } from "../src/new.mjs";
 import { close, commitClose, prunePending } from "../src/session.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
@@ -138,4 +139,27 @@ test("un enlace roto con destino dentro del proyecto tambien se rechaza", () => 
   const cwd = tmp();
   symlinkSync(join(cwd, "no-existe.md"), join(cwd, "colgante.md"));
   assert.throws(() => resolveInside(cwd, "colgante.md"), /enlace roto/);
+});
+
+// Hallazgo 004: tras los comandos de terceros, la reescritura de lock/pending/AGENTS.md debe
+// volver a comprobar que la ruta sigue dentro del proyecto (un instalador pudo dejar un enlace).
+test("execute no reescribe AGENTS.md fuera si un instalador de terceros lo dejó como enlace", () => {
+  const cwd = tmp(), fuera = tmp();
+  const ROOT = join(import.meta.dirname, "..");
+  const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
+  const externo = join(fuera, "zshrc");
+  writeFileSync(externo, "export PATH=x\n");
+  const runner = () => {
+    rmSync(join(cwd, "AGENTS.md"));
+    symlinkSync(externo, join(cwd, "AGENTS.md"));
+    return true;
+  };
+  const cfg = configFromFlags(catalog,
+    { preset: "landing", modules: ["testing"], options: {}, skills: ["tdd"], alsoInProject: [], description: "Web de prueba", design: { kind: "reference" } },
+    { agents: ["claude-code", "codex", "hermes-agent"], globalSkills: {} }, { chosen: null });
+  assert.throws(
+    () => execute(cfg, catalog, { cwd, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk", dryRun: false, consent: "todos", runner, lsRemote: () => "", log: () => {} }),
+    (e) => e instanceof Error && /sale del proyecto/.test(e.message),
+  );
+  assert.equal(readFileSync(externo, "utf8"), "export PATH=x\n");
 });
