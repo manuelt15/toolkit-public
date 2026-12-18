@@ -2,7 +2,7 @@
 // El juicio (qué se hizo, qué queda, qué se decidió) lo pone el agente con la skill `cierre`:
 // close deja huecos marcados y `close --commit` se niega a commitear mientras quede alguno.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, lstatSync } from "node:fs";
 import { join, basename, dirname, relative } from "node:path";
 import { resolveInside, writeAtomicExclusive } from "./project.mjs";
 
@@ -34,12 +34,18 @@ const writeAtomic = writeAtomicExclusive;
 
 function readLock(cwd) {
   const p = join(cwd, "toolkit.lock.json");
-  if (!existsSync(p)) return null;
+  // lstat y no existsSync: un enlace roto o hacia fuera es «hay algo ahí», no «no hay lock»
+  try { lstatSync(p); } catch (e) {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return null;
+    throw e;
+  }
+  resolveInside(cwd, "toolkit.lock.json"); // antes de leer: un lock enlazado fuera se rechaza
   let lock;
   try {
     lock = JSON.parse(readFileSync(p, "utf8"));
   } catch (e) {
-    throw new Error(`toolkit.lock.json no es JSON válido: ${e.message}`, { cause: e });
+    // Sin e.message: el mensaje de JSON.parse cita un trozo del contenido del fichero
+    throw new Error("toolkit.lock.json no es JSON válido (o no se puede leer). Corrígelo o vuelve a generarlo.", { cause: e });
   }
   // Forma mínima para poder leer y escribir sin reventar a mitad del cierre
   if (!lock || typeof lock !== "object" || Array.isArray(lock)) {
@@ -48,8 +54,16 @@ function readLock(cwd) {
   if (!Array.isArray(lock.modulos)) {
     throw new Error("toolkit.lock.json inválido: falta `modulos` como lista (o no es una lista). Corrige el lock antes de seguir.");
   }
+  if (!lock.modulos.every((m) => typeof m === "string")) {
+    throw new Error("toolkit.lock.json inválido: `modulos` tiene que ser una lista de textos.");
+  }
   if (lock.skills !== undefined && !Array.isArray(lock.skills)) {
     throw new Error("toolkit.lock.json inválido: `skills` no es una lista.");
+  }
+  const mala = (lock.skills ?? []).findIndex((s) => !s || typeof s !== "object" || Array.isArray(s)
+    || typeof s.id !== "string" || (s.estado !== undefined && typeof s.estado !== "string"));
+  if (mala >= 0) {
+    throw new Error(`toolkit.lock.json inválido: la entrada ${mala + 1} de \`skills\` tiene que ser un objeto con \`id\` de texto (y \`estado\`, si lo lleva, de texto).`);
   }
   return lock;
 }
@@ -86,8 +100,14 @@ function handovers(cwd, avisos = null) {
     return [];
   }
   const day = (f) => f.slice(9, 19);
-  return readdirSync(dir).filter((f) => /^HANDOVER-.*\.md$/.test(f))
-    .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs }))
+  // lstat: un enlace (roto o hacia fuera) no es un handover del proyecto ni se fecha por su destino
+  const propios = [];
+  for (const f of readdirSync(dir)) {
+    if (!/^HANDOVER-.*\.md$/.test(f)) continue;
+    const st = lstatSync(join(dir, f));
+    if (st.isFile()) propios.push({ f, t: st.mtimeMs });
+  }
+  return propios
     .sort((a, b) => day(a.f).localeCompare(day(b.f)) || a.t - b.t)
     .map((x) => x.f);
 }
