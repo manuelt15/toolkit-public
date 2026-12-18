@@ -10,7 +10,7 @@ import { writeAtomicExclusive, updateExternalPending, applyOps } from "../src/pr
 import { externalSteps } from "../src/external.mjs";
 import { installExternals } from "../src/external-cli.mjs";
 import { doctor } from "../src/maintain.mjs";
-import { sameLink } from "../src/links.mjs";
+import { sameLink, inspectLinks } from "../src/links.mjs";
 import { findIncompleteTransactions } from "../src/external-activate.mjs";
 import { tmp, escribirArbol, skillFiles } from "./external-fixtures.mjs";
 import { proyecto, agregar, runnerPara, NOW, fx, montar, mantener, lockDe, ROOT } from "./e4-ayudas.mjs";
@@ -299,4 +299,16 @@ test("E5-7: sameLink no da por bueno un enlace con la misma grafia si su destino
   symlinkSync("../../.agents/skills/tdd", join(cwd, "a/b/c/skills/tdd"));
   const abs = join(cwd, ".hermes/skills/tdd");
   assert.equal(sameLink(abs, "../../.agents/skills/tdd"), false);
+});
+
+test("E5-8: un ancestro enlazado solo cuenta como visible si la ruta completa final cae en .agents/skills", () => {
+  const cwd = tmp("toolkit-e5-");
+  mkdirSync(join(cwd, ".agents/skills"), { recursive: true });
+  symlinkSync(".agents/skills", join(cwd, ".claude"));
+  let v = inspectLinks({ scope: "proyecto", id: "tdd", targets: ["claude-code"], base: cwd });
+  assert.notEqual(v.claude.state, "visible", "promete Claude por una ruta que no existe");
+  rmSync(join(cwd, ".claude"));
+  symlinkSync(".agents", join(cwd, ".claude"));
+  v = inspectLinks({ scope: "proyecto", id: "tdd", targets: ["claude-code"], base: cwd });
+  assert.equal(v.claude.state, "visible");
 });

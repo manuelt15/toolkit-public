@@ -61,13 +61,16 @@ export function inspectLink(base, c, wanted) {
     if (!st) return falta; // desde aquí no existe nada: tk lo creará si es destino
     const nombre = relative(base, cur);
     if (st.isSymbolicLink()) {
-      if (i === parts.length - 1) {
-        // el enlace de la carpeta de skills del agente apunta a .agents/skills (escrito como sea; existan o no aún las dos carpetas)
-        let igual = false;
-        try { igual = resolve(dirname(cur), readlinkSync(cur)) === resolve(base, CANON) || realpathSync(cur) === realpathSync(join(base, CANON)); } catch { /* enlace roto */ }
-        if (igual) return { state: "visible", via: "parent", note: `${nombre} ya apunta a ${CANON}: la skill es visible sin enlace propio.` };
-        return { state: "blocked", via: "own", note: `${nombre} es un enlace ajeno: no se crea ${c.rel}.` };
-      }
+      // Un ancestro (o la propia carpeta de skills) enlazado solo hace visible al agente si la ruta COMPLETA final
+      // acaba donde debía caer el enlace esperado (.agents/skills o .agents/skills/<id>), no por el texto del enlace.
+      const esperado = resolve(base, dirname(c.rel), c.target);
+      const resto = relative(cur, abs);
+      let final = null;
+      try { final = resolve(dirname(cur), readlinkSync(cur), resto); } catch { /* enlace ilegible */ }
+      let igual = final !== null && final === esperado;
+      if (!igual) { try { igual = realpathSync(abs) === realpathSync(esperado); } catch { /* destino aún inexistente */ } }
+      if (igual) return { state: "visible", via: "parent", note: `${nombre} ya apunta a ${CANON}: la skill es visible sin enlace propio.` };
+      if (i === parts.length - 1) return { state: "blocked", via: "own", note: `${nombre} es un enlace ajeno: no se crea ${c.rel}.` };
       return { state: "blocked", via: "own", note: `${c.rel}: ${nombre} no es una carpeta real; no se crea el enlace.` };
     }
     if (!st.isDirectory()) return { state: "blocked", via: "own", note: `${c.rel}: ${nombre} no es una carpeta real; no se crea el enlace.` };
