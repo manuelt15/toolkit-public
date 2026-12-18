@@ -290,11 +290,12 @@ function checkExternalCopy(res, s, cat, dir, full, cwd) {
 function checkLocalBesideGlobal(res, cwd, root, s, cat) {
   const rel = `.agents/skills/${s.id}`;
   const dir = join(cwd, rel);
-  let st;
-  try { st = lstatSync(dir); } catch { return; }
   const aviso = (motivo) => res.warnings.push(`Skill ${s.id}: además de la copia global hay una copia local en ${rel} (el agente ve las dos) y ${motivo}`);
+  // Los ancestros se validan antes de consultar la hoja: si .agents o .agents/skills son un enlace no se mira nada detrás.
   const ancestro = ancestrosProblema(cwd);
   if (ancestro) return aviso(`no es verificable: ${ancestro}; tk no lee ni calcula la huella de lo que hay detrás de un enlace`);
+  let st;
+  try { st = lstatSync(dir); } catch { return; }
   if (st.isSymbolicLink() || !st.isDirectory()) return aviso("no es una carpeta real; tk no la comprueba");
   if (cat.origen === "propia") {
     if (hashDir(dir) === hashDir(join(root, "assets/skills", s.id))) res.ok.push(`${s.id}: la copia local coincide con la que reparte tk`);
@@ -436,13 +437,13 @@ function doctorSinSanear(cwd, { catalog, root, version, fix = false, hasTk = tru
   const globalAceptada = []; // anotadas como global con las que el agente puede ver también una copia local: las de ámbito global del catálogo y las de proyecto con copia global utilizable
   for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {
     const cat = catalog.skills[s.id].scope;
-    if (s.scope === cat || (s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) {
-      if (s.scope === "global") globalAceptada.push(s);
-      continue;
+    if (s.scope !== cat && !(s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) {
+      res.warnings.push(`Skill ${s.id}: el lock la anota como ${JSON.stringify(String(s.scope))} y el catálogo la tiene de ${cat}; se comprueba como de ${cat}`);
+      declarado.set(s, s.scope);
+      s.scope = cat;
     }
-    res.warnings.push(`Skill ${s.id}: el lock la anota como ${JSON.stringify(String(s.scope))} y el catálogo la tiene de ${cat}; se comprueba como de ${cat}`);
-    declarado.set(s, s.scope);
-    s.scope = cat;
+    // El ámbito ya está normalizado: una skill global por catálogo también puede tener copia local que revisar.
+    if (s.scope === "global") globalAceptada.push(s);
   }
   for (const s of lockSkills.filter((x) => !trusted(catalog, x?.id))) {
     res.errors.push(`El lock nombra una skill que no está en el catálogo o con un id no válido: ${JSON.stringify(String(s?.id)).slice(0, 60)}. No se toca.`);
