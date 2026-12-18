@@ -68,12 +68,15 @@ test("tk skills add no ejecuta npx skills add, ni con consentimiento, y deja la 
   assert.match(lines.join("\n"), /instalación manual/);
 });
 
-test("ningún paso de instalación del catálogo está aprobado, y runApproved no llama nunca al runner", () => {
+test("ningún paso de instalación del catálogo está aprobado (sin pins), y runApproved no llama nunca al runner", () => {
   const todos = externalSteps(catalog, Object.keys(catalog.skills).map((id) => ({ id })), AGENTES);
   const runs = todos.filter((s) => s.kind === "run");
   assert.ok(runs.length > 10, "el catálogo debe traer instaladores para que el test diga algo");
-  assert.ok(runs.every((s) => installApproved(s) === false));
-  assert.deepEqual(runApproved(todos, { cwd: tmp(), runner: () => assert.fail("no debe ejecutar nada") }), []);
+  assert.ok(runs.every((s) => installApproved(s, catalog) === false));
+  // Con consentimiento total y sin pins en el catálogo: cada paso vuelve como omitido o manual, y el runner no se toca
+  const res = runApproved(todos, { catalog, cwd: tmp(), home: tmp(), consent: "todos", runner: () => assert.fail("no debe ejecutar nada") });
+  assert.equal(res.length, todos.length);
+  assert.ok(res.every((r) => r.status === "skipped" || r.status === "manual"), res.map((r) => r.status).join());
 });
 
 // ── el runner por defecto no ejecuta nada bajo los tests ─────────────────────

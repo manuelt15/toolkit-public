@@ -27,7 +27,7 @@ test("catalog.json commiteado está al día", () => {
 
 function copyRepo() {
   const dir = tmp();
-  for (const d of ["modulos", "arquitecturas", "catalogo", "assets", "scripts"]) cpSync(join(ROOT, d), join(dir, d), { recursive: true });
+  for (const d of ["modulos", "arquitecturas", "catalogo", "assets", "scripts", "src"]) cpSync(join(ROOT, d), join(dir, d), { recursive: true });
   symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
   return dir;
 }
@@ -249,8 +249,10 @@ test("consentimiento: --install proyecto tampoco ejecuta nada", () => {
 
 test("plugins de Claude: paso manual en Claude y la skill para los demás agentes", () => {
   const steps = externalSteps(catalog, [{ id: "stripe" }, { id: "security-guidance" }], ["claude-code", "codex"]);
-  assert.deepEqual(steps.map((s) => [s.id, s.kind]), [["stripe", "manual"], ["stripe", "run"], ["security-guidance", "manual"]]);
-  assert.ok(!steps.find((s) => s.kind === "run").argv.includes("claude-code"));
+  // stripe es manual por naturaleza (fuente web sin commit Git): plugin para Claude y texto manual para los demás agentes
+  assert.deepEqual(steps.map((s) => [s.id, s.kind]), [["stripe", "manual"], ["stripe", "manual"], ["security-guidance", "manual"]]);
+  assert.ok(!steps[1].text.includes("claude-code"));
+  assert.ok(steps.every((s) => s.kind !== "run"), "una manual nunca es ejecutable");
 });
 
 test("las skills que ya están en global no se reinstalan salvo que se pidan en el proyecto", () => {
@@ -550,8 +552,9 @@ test("doctor --fix no escribe fuera del proyecto con un lock manipulado", () => 
 
 test("los agentes desconocidos nunca llegan a los argumentos de npx", () => {
   const steps = externalSteps(catalog, [{ id: "tdd" }], ["codex", "--evil", "-g"]);
-  assert.deepEqual(steps[0].argv.filter((a, i, all) => all[i - 1] === "-a"), ["codex"]);
-  assert.ok(!steps[0].argv.includes("--evil"));
+  assert.deepEqual(steps[0].agents, ["codex"]);
+  assert.deepEqual(steps[0].text.split(" ").filter((a, i, all) => all[i - 1] === "-a"), ["codex"]);
+  assert.ok(!steps[0].text.includes("--evil"));
   const cwd = tmp();
   execute(newConfig(), catalog, { cwd, ...ROOTS, dryRun: false, log: quiet });
   assert.throws(() => addSkill(cwd, "__proto__", { ...MAINT, log: quiet }), /no está en el catálogo/);

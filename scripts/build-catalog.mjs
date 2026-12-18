@@ -6,11 +6,13 @@ import { readFileSync, writeFileSync, readdirSync, existsSync, realpathSync } fr
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { validateExternalEntry } from "../src/external-integrity.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(ROOT, "catalogo", "catalog.json");
 const NIVELES = ["incluida", "obligatoria", "recomendada", "opcional"];
 const errors = [];
+const warnings = [];
 
 function frontMatter(path) {
   const text = readFileSync(path, "utf8");
@@ -19,7 +21,7 @@ function frontMatter(path) {
   return { data: parse(m[1]), body: text.slice(m[0].length) };
 }
 
-export function build(root = ROOT) {
+export function build(root = ROOT, { strict = false } = {}) {
   const modules = {};
   for (const dir of readdirSync(join(root, "modulos"), { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
@@ -59,10 +61,16 @@ export function build(root = ROOT) {
       if (!(f in s)) errors.push(`skill ${s.id}: falta ${f}`);
     }
     if (!NIVELES.includes(s.nivel)) errors.push(`skill ${s.id}: nivel desconocido "${s.nivel}"`);
+    if (s.origen !== "propia" && s.origen !== "externa") errors.push(`skill ${s.id}: origen desconocido "${s.origen}" (propia | externa)`);
     if (s.origen === "externa" && !s.repo) errors.push(`skill ${s.id}: externa sin repo`);
     if (s.origen === "propia" && !existsSync(join(root, "assets", "skills", s.id, "SKILL.md"))) {
       errors.push(`skill ${s.id}: propia pero falta assets/skills/${s.id}/SKILL.md`);
     }
+    // Esquema de instalación externa (modo, repo, ruta, revisión, huella): el mismo validador que
+    // usa tk al ejecutar, para que generación y consumo no puedan divergir.
+    const v = validateExternalEntry(s, { strict });
+    errors.push(...v.errors);
+    warnings.push(...v.warnings);
     if (s.verificado instanceof Date) s.verificado = s.verificado.toISOString().slice(0, 10);
     skills[s.id] = { conflicts_with: [], plugin_claude: null, instalar: null, ...s };
   }
@@ -99,10 +107,18 @@ export function build(root = ROOT) {
 // realpath: en macOS /var es un enlace a /private/var y las rutas no coincidirían
 const isMain = process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
 if (isMain) {
-  const catalog = build();
+  // --estricto (puerta de la release): una automática sin revisión e integridad es un error.
+  // Sin él es un aviso: tk no ejecuta nada sin pins, pero la CI y los tests siguen en verde.
+  const strict = process.argv.includes("--estricto");
+  const catalog = build(ROOT, { strict });
   if (errors.length) {
     console.error(`build: ${errors.length} error(es) en el catálogo:\n  ` + errors.join("\n  "));
     process.exit(1);
+  }
+  if (warnings.length) {
+    const sinFijar = warnings.filter((w) => /sin fijar/.test(w));
+    console.log(`build: aviso: ${sinFijar.length} automáticas sin fijar (tk no las ejecuta hasta que scripts/pin-external.mjs proponga sus pins y se aprueben)`);
+    for (const w of warnings.filter((x) => !/sin fijar/.test(x))) console.log(`build: aviso: ${w}`);
   }
   const json = JSON.stringify(catalog, null, 2) + "\n";
   if (process.argv.includes("--check")) {
@@ -116,4 +132,4 @@ if (isMain) {
   }
 }
 
-export { errors };
+export { errors, warnings };

@@ -384,6 +384,8 @@
       "para_que": "Te interroga sobre el plan hasta cerrar las decisiones abiertas antes de codificar",
       "origen": "externa",
       "repo": "mattpocock/skills",
+      "modo": "automatica",
+      "ruta": "skills/productivity/grill-me/SKILL.md",
       "scope": "global",
       "cuando": {
         "siempre": true
@@ -400,6 +402,8 @@
       "para_que": "Busca e instala skills cuando falta algo",
       "origen": "externa",
       "repo": "vercel-labs/skills",
+      "modo": "automatica",
+      "ruta": "skills/find-skills/SKILL.md",
       "scope": "global",
       "cuando": {
         "siempre": true
@@ -416,6 +420,8 @@
       "para_que": "Quita el tono de IA de los textos de la app y los documentos",
       "origen": "externa",
       "repo": "blader/humanizer",
+      "modo": "automatica",
+      "ruta": "SKILL.md",
       "scope": "global",
       "cuando": {
         "siempre": true
@@ -432,6 +438,8 @@
       "para_que": "Depura buscando la causa raíz con evidencia antes de proponer arreglos",
       "origen": "externa",
       "repo": "obra/superpowers",
+      "modo": "automatica",
+      "ruta": "skills/systematic-debugging/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "siempre": true
@@ -448,6 +456,8 @@
       "para_que": "Obliga a ejecutar la verificación antes de decir que algo está hecho",
       "origen": "externa",
       "repo": "obra/superpowers",
+      "modo": "automatica",
+      "ruta": "skills/verification-before-completion/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "siempre": true
@@ -464,6 +474,8 @@
       "para_que": "Guía para cerrar una rama terminada (merge, PR o descartar) sin dejar cabos sueltos",
       "origen": "externa",
       "repo": "obra/superpowers",
+      "modo": "automatica",
+      "ruta": "skills/finishing-a-development-branch/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "siempre": true
@@ -480,6 +492,8 @@
       "para_que": "Añadir, componer y arreglar componentes shadcn (sobre Radix y tu DESIGN.md)",
       "origen": "externa",
       "repo": "shadcn-ui/ui",
+      "modo": "automatica",
+      "ruta": "skills/shadcn/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -514,6 +528,8 @@
       "para_que": "Criterio anti-genérico para quien no tiene sistema de diseño (elige paletas por su cuenta)",
       "origen": "externa",
       "repo": "Leonxlnx/taste-skill",
+      "modo": "automatica",
+      "ruta": "skills/taste-skill/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -533,6 +549,8 @@
       "para_que": "Pulido de UI y los detalles invisibles que hacen que una interfaz se sienta bien",
       "origen": "externa",
       "repo": "emilkowalski/skills",
+      "modo": "automatica",
+      "ruta": "skills/emil-design-eng/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -551,6 +569,8 @@
       "para_que": "Movimiento físico, gestos, materiales y tipografía al estilo Apple, para web",
       "origen": "externa",
       "repo": "emilkowalski/skills",
+      "modo": "automatica",
+      "ruta": "skills/apple-design/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -569,6 +589,8 @@
       "para_que": "Da el nombre exacto de un efecto de animación que sabes describir pero no nombrar",
       "origen": "externa",
       "repo": "emilkowalski/skills",
+      "modo": "automatica",
+      "ruta": "skills/animation-vocabulary/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -587,6 +609,8 @@
       "para_que": "Audita las animaciones existentes y deja un plan de mejoras priorizado",
       "origen": "externa",
       "repo": "emilkowalski/skills",
+      "modo": "automatica",
+      "ruta": "skills/improve-animations/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -605,6 +629,8 @@
       "para_que": "Busca dónde falta movimiento y descarta dónde sobraría",
       "origen": "externa",
       "repo": "emilkowalski/skills",
+      "modo": "automatica",
+      "ruta": "skills/find-animation-opportunities/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -623,6 +649,8 @@
       "para_que": "Revisa el código de animación con un listón alto; aprobar hay que ganárselo",
       "origen": "externa",
       "repo": "emilkowalski/skills",
+      "modo": "automatica",
+      "ruta": "skills/review-animations/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -641,6 +669,8 @@
       "para_que": "Elige la librería adecuada para cada pieza de frontend (gráficas, toasts, OTP...)",
       "origen": "externa",
       "repo": "emilkowalski/skills",
+      "modo": "automatica",
+      "ruta": "skills/pick-ui-library/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -659,6 +689,8 @@
       "para_que": "Mapas en React con componentes estilo shadcn sobre MapLibre",
       "origen": "externa",
       "repo": "AnmolSaini16/mapcn",
+      "modo": "automatica",
+      "ruta": "skills/mapcn/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -677,6 +709,8 @@
       "para_que": "Convenciones de Next.js App Router, RSC, datos, metadata y route handlers",
       "origen": "externa",
       "repo": "vercel-labs/openreview",
+      "modo": "automatica",
+      "ruta": ".agents/skills/next-best-practices/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -695,6 +729,8 @@
       "para_que": "Reglas de rendimiento de React y Next.js de Vercel",
       "origen": "externa",
       "repo": "vercel-labs/agent-skills",
+      "modo": "automatica",
+      "ruta": "skills/react-best-practices/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -713,6 +749,8 @@
       "para_que": "Configurar Better Auth bien (sesiones, proveedores, plugins)",
       "origen": "externa",
       "repo": "better-auth/skills",
+      "modo": "automatica",
+      "ruta": "better-auth/best-practices/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -731,6 +769,8 @@
       "para_que": "Seguridad de Better Auth (secretos, rate limit, CSRF, sesiones)",
       "origen": "externa",
       "repo": "better-auth/skills",
+      "modo": "automatica",
+      "ruta": "security/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -749,6 +789,8 @@
       "para_que": "Organizaciones, equipos y roles con Better Auth",
       "origen": "externa",
       "repo": "better-auth/skills",
+      "modo": "automatica",
+      "ruta": "better-auth/organization/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -767,6 +809,8 @@
       "para_que": "Neon Postgres (conexión, ramas, Drizzle) con su MCP en Claude",
       "origen": "externa",
       "repo": "neondatabase/agent-skills",
+      "modo": "automatica",
+      "ruta": "skills/neon-postgres/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -786,6 +830,8 @@
       "para_que": "Turso (SQLite/libSQL) con buenas prácticas de conexión y réplicas",
       "origen": "externa",
       "repo": "tursodatabase/agent-skills",
+      "modo": "automatica",
+      "ruta": "skills/turso-db/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -805,6 +851,8 @@
       "para_que": "Conexión a MongoDB bien configurada (pool, timeouts, errores)",
       "origen": "externa",
       "repo": "mongodb/agent-skills",
+      "modo": "automatica",
+      "ruta": "skills/mongodb-connection/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -824,6 +872,8 @@
       "para_que": "Diseño de esquemas de documentos en MongoDB",
       "origen": "externa",
       "repo": "mongodb/agent-skills",
+      "modo": "automatica",
+      "ruta": "skills/mongodb-schema-design/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -843,6 +893,8 @@
       "para_que": "Enviar correos con Resend (API, dominios, webhooks)",
       "origen": "externa",
       "repo": "resend/resend-skills",
+      "modo": "automatica",
+      "ruta": "skills/resend/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -861,6 +913,8 @@
       "para_que": "Plantillas de correo con React Email",
       "origen": "externa",
       "repo": "resend/resend-skills",
+      "modo": "automatica",
+      "ruta": "skills/react-email/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -879,6 +933,8 @@
       "para_que": "Entregabilidad, SPF/DKIM/DMARC y correos transaccionales que llegan",
       "origen": "externa",
       "repo": "resend/resend-skills",
+      "modo": "automatica",
+      "ruta": "skills/email-best-practices/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -897,6 +953,8 @@
       "para_que": "Cobros, suscripciones y webhooks de Stripe con sus buenas prácticas",
       "origen": "externa",
       "repo": "docs.stripe.com",
+      "modo": "manual",
+      "motivo_manual": "Fuente web (docs.stripe.com) sin commit Git inmutable del contenido seleccionado",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -917,6 +975,8 @@
       "para_que": "Colección de Matt Pocock (grill-me, tdd, to-spec, to-tickets, diagnosing-bugs, code-review...)",
       "origen": "externa",
       "repo": "mattpocock/skills",
+      "modo": "manual",
+      "motivo_manual": "Colección abierta, no una skill individual con un único árbol",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -942,6 +1002,8 @@
       "para_que": "Colección de Addy Osmani (/spec, /plan, /build, /test, /review, /ship)",
       "origen": "externa",
       "repo": "addyosmani/agent-skills",
+      "modo": "manual",
+      "motivo_manual": "Colección abierta, no una skill individual con un único árbol",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -963,6 +1025,8 @@
       "para_que": "Ciclo rojo-verde-refactor con el agente",
       "origen": "externa",
       "repo": "mattpocock/skills",
+      "modo": "automatica",
+      "ruta": "skills/engineering/tdd/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -981,6 +1045,8 @@
       "para_que": "El agente abre el navegador y prueba el flujo principal de punta a punta",
       "origen": "externa",
       "repo": "microsoft/playwright-mcp",
+      "modo": "manual",
+      "motivo_manual": "Instalación de un servidor MCP: contrato distinto al de una skill",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -999,6 +1065,8 @@
       "para_que": "Auditoría de seguridad en 6 fases con verificación adversarial y REPORT.md",
       "origen": "externa",
       "repo": "cloudflare/security-audit-skill",
+      "modo": "automatica",
+      "ruta": "skills/security-audit/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1017,6 +1085,8 @@
       "para_que": "Avisos de seguridad mientras se programa (solo Claude)",
       "origen": "externa",
       "repo": "anthropics/claude-plugins-official",
+      "modo": "manual",
+      "motivo_manual": "Plugin exclusivo de Claude Code, sin skill instalable por tk",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1035,6 +1105,8 @@
       "para_que": "Grafo de conocimiento del codebase en local para entender repos grandes",
       "origen": "externa",
       "repo": "Graphify-Labs/graphify",
+      "modo": "manual",
+      "motivo_manual": "Instalación de una herramienta Python y configuración posterior, no una skill con un único árbol",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1053,6 +1125,8 @@
       "para_que": "Construir agentes durables con eve (sesiones, herramientas, sandboxes, schedules)",
       "origen": "externa",
       "repo": "vercel/eve",
+      "modo": "automatica",
+      "ruta": "skills/eve/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [
@@ -1072,6 +1146,8 @@
       "para_que": "Funciones de IA con AI SDK (texto, streaming, tools, salida estructurada)",
       "origen": "externa",
       "repo": "vercel/ai",
+      "modo": "automatica",
+      "ruta": "skills/ai-sdk/SKILL.md",
       "scope": "proyecto",
       "cuando": {
         "modulos": [

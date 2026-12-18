@@ -302,13 +302,18 @@ test("si el contenido preparado gana un enlace tras la verificación, se rechaza
   assert.deepEqual(foto(m.cwd), antes);
 });
 
-test("la copia hecha se vuelve a verificar: si algo la corrompe al copiar, se deshace", () => {
+test("la copia hecha se vuelve a verificar ANTES de activarla: si algo la corrompe al copiar, ni se llega a hacer visible", () => {
   const m = montar();
   const antes = foto(m.cwd);
-  const fsops = { writeFileSync: (p, data, o) => { writeFileSync(p, p.endsWith("guia.md") ? Buffer.from("corrupto") : data, o); } };
+  const renombrados = [];
+  const fsops = {
+    writeFileSync: (p, data, o) => { writeFileSync(p, p.endsWith("guia.md") ? Buffer.from("corrupto") : data, o); },
+    renameSync: (a, b) => { renombrados.push(b); renameSync(a, b); },
+  };
   const r = act(m, { fsops });
   assert.equal(r.status, "failed");
   assert.equal(r.code, "hash-mismatch");
+  assert.deepEqual(renombrados, [], "el contenido sin verificar nunca llega al destino que leen los agentes, ni un instante");
   assert.deepEqual(foto(m.cwd), antes);
 });
 

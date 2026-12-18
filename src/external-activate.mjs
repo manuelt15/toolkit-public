@@ -82,6 +82,26 @@ export function findIncompleteTransactions(base) {
 const noop = { commit: () => {}, rollback: () => ({ restored: false, reason: "no había nada que revertir" }) };
 
 /**
+ * Decide qué se haría con el destino, sin escribir nada y sin tocar la red: reutilizar lo idéntico,
+ * negarse ante conflictos o seguir adelante. runApproved lo consulta ANTES de descargar.
+ * @returns {{ outcome: "reused" | "conflict" | "proceed", reason: string, code?: string, state: string }}
+ */
+export function precheckDestination({ entry, cwd, home, reinstall = false }) {
+  const base = baseOf(entry.scope, cwd, home);
+  const insp = inspectDestination({ entry, cwd, home });
+  if (!base) return { outcome: "conflict", state: "unsafe", code: "activation", reason: insp.reason };
+  if (insp.state === "unsafe") return { outcome: "conflict", state: insp.state, code: "unsafe-destination", reason: `Conflicto: ${insp.reason}. No se activa nada.` };
+  const lockRel = `${TX}/${entry.id}.lock`;
+  if (lst(join(base, lockRel))) return { outcome: "conflict", state: insp.state, code: "in-progress", reason: `Hay una transacción en curso o incompleta para ${entry.id} (${lockRel}): no se toca nada hasta resolverla (tk doctor la muestra).` };
+  if (insp.state === "same") return { outcome: "reused", state: insp.state, reason: "La copia existente coincide con el contenido aprobado; no se sobrescribe." };
+  if (insp.state === "different") {
+    if (entry.scope === "global") return { outcome: "conflict", state: insp.state, code: "global-conflict", reason: `Conflicto: la copia global de ${entry.id} existe con contenido distinto o incompleto (${insp.reason}). tk no la sustituye ni con --reinstall: resuélvelo en la máquina.` };
+    if (!reinstall) return { outcome: "conflict", state: insp.state, code: "local-conflict", reason: `Conflicto: ${insp.reason}. Para reemplazarla conservando la anterior: tk skills add ${entry.id} --reinstall --install proyecto.` };
+  }
+  return { outcome: "proceed", state: insp.state, reason: "" };
+}
+
+/**
  * @param {{ entry: any, stagedDir: string, cwd: string, home?: string, agents?: string[], reinstall?: boolean, now?: () => Date, fsops?: any }} o
  * @returns {any} { status: "verified"|"reused"|"conflict"|"failed", reason, code?, id, scope, revision, hash, installedAt,
  *   dest, links, notes, previous, commit(), rollback() }
@@ -99,17 +119,13 @@ export function activateExternal({ entry, stagedDir, cwd, home, agents = [], rei
   const base = baseOf(scope, cwd, home);
   if (!base) return result("failed", scope === "global" ? "no hay HOME donde activar una skill global" : "no hay proyecto donde activar", { code: "activation" });
 
-  // 1. destino y ancestros: nada que sea un enlace ajeno
-  const insp = inspectDestination({ entry, cwd, home });
-  if (insp.state === "unsafe") return result("conflict", `Conflicto: ${insp.reason}. No se activa nada.`, { code: "unsafe-destination" });
+  // 1. destino y ancestros: nada que sea un enlace ajeno, ninguna reserva viva, nada que sobrescribir
+  const pre = precheckDestination({ entry, cwd, home, reinstall });
+  if (pre.outcome === "conflict") return result("conflict", pre.reason, { code: pre.code });
+  if (pre.outcome === "reused") return result("reused", pre.reason, { hash: entry.integridad });
+  const insp = { state: pre.state };
   const lockRel = `${TX}/${id}.lock`;
   const lockDir = join(base, lockRel);
-  if (lst(lockDir)) return result("conflict", `Hay una transacción en curso o incompleta para ${id} (${lockRel}): no se toca nada hasta resolverla (tk doctor la muestra).`, { code: "in-progress" });
-  if (insp.state === "same") return result("reused", "La copia existente coincide con el contenido aprobado; no se sobrescribe.", { hash: entry.integridad });
-  if (insp.state === "different") {
-    if (scope === "global") return result("conflict", `Conflicto: la copia global de ${id} existe con contenido distinto o incompleto (${insp.reason}). tk no la sustituye ni con --reinstall: resuélvelo en la máquina.`, { code: "global-conflict" });
-    if (!reinstall) return result("conflict", `Conflicto: ${insp.reason}. Para reemplazarla conservando la anterior: tk skills add ${id} --reinstall --install proyecto.`, { code: "local-conflict" });
-  }
 
   // 2. el contenido preparado se vuelve a comprobar: no se fía de lo verificado antes
   let inv;
