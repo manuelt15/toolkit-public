@@ -163,19 +163,10 @@ export async function confirmApply(summary) {
   return ask(await p.confirm({ message: "¿Aplicar?", initialValue: true }));
 }
 
-export async function askConsent(steps) {
+export function showManualInstalls(steps) {
   const run = steps.filter((s) => s.kind === "run");
-  if (!run.length) return "ninguno";
-  p.note(run.map((s) => `${s.obligatoria ? "[obligatoria] " : ""}${s.text}${s.aviso ? `\n  aviso: ${s.aviso}` : ""}`).join("\n"), "Comandos de terceros (código de sus repos)");
-  return ask(await p.select({
-    message: `¿Ejecuto estos ${run.length} comandos?`,
-    options: [
-      { value: "todos", label: "Todos" },
-      ...(run.some((s) => s.global) ? [{ value: "proyecto", label: "Solo los del proyecto", hint: "los globales (-g) quedan en memory/pending.md" }] : []),
-      { value: "obligatorios", label: "Solo los obligatorios" },
-      { value: "ninguno", label: "Ninguno", hint: "quedan apuntados en memory/pending.md" },
-    ],
-  }));
+  if (!run.length) return;
+  p.log.info(`Skills de terceros: tk no ejecuta sus comandos. Instálalas tú, cuando quieras (a mano; tk no ha verificado ese contenido):\n${run.map((s) => `  ${s.text}${s.aviso ? `\n    aviso: ${s.aviso}` : ""}`).join("\n")}\nQuedan apuntadas en memory/pending.md.`);
 }
 
 export const outro = (msg) => p.outro(msg);

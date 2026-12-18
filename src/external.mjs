@@ -1,6 +1,6 @@
-// Comandos de terceros para las skills externas. Se enseñan siempre antes de ejecutarlos y
-// se ejecutan solo con consentimiento. Los plugins de Claude no se ejecutan: quedan como paso
-// manual, porque algunos piden antes añadir su marketplace.
+// Comandos de terceros para las skills externas. Se enseñan siempre, pero tk no los ejecuta:
+// son instalación manual hasta que haya un commit y una huella aprobados (ver installApproved).
+// Los plugins de Claude tampoco: quedan como paso manual, porque algunos piden antes añadir su marketplace.
 import { spawnSync } from "node:child_process";
 
 // Solo agentes conocidos: la lista puede venir de un lock que viaja con un repo ajeno
@@ -40,7 +40,7 @@ export function externalSteps(catalog, skills, agentsIn) {
   return steps;
 }
 
-/** Ejecuta los pasos "run". `runner` se inyecta en los tests para no tocar la red. */
+/** Ejecuta los pasos run que ya traen la aprobación. `runner` se inyecta en los tests. */
 export function runSteps(steps, { cwd, runner = defaultRunner }) {
   return steps.filter((s) => s.kind === "run").map((s) => {
     console.log(`  → ejecutando: ${s.argv.join(" ")}`); // siempre se ve el comando completo antes
@@ -48,29 +48,18 @@ export function runSteps(steps, { cwd, runner = defaultRunner }) {
   });
 }
 
+// Fase 1: ningún instalador de terceros está aprobado (la fase 2 enchufa aquí commit y huella).
+export function installApproved(step) {
+  void step;
+  return false;
+}
+
+/** Único camino por el que tk ejecuta la instalación de una externa: solo pasos aprobados. */
+export const runApproved = (steps, opts) => runSteps(steps.filter((s) => s.kind === "run" && installApproved(s)), opts);
+
 function defaultRunner(argv, cwd) {
+  // node --test define NODE_TEST_CONTEXT en los procesos de test: ahí nunca se lanza nada de verdad
+  if (process.env.NODE_TEST_CONTEXT) throw new Error(`tk no ejecuta instaladores bajo los tests (${argv.join(" ")}): inyecta un runner`);
   const r = spawnSync(argv[0], argv.slice(1), { cwd, stdio: "inherit" });
   return r.status === 0;
-}
-
-// El catálogo guarda owner/repo (lo que entiende npx); git necesita la URL
-const repoUrl = (repo) => (/^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}.git` : repo);
-
-/**
- * Revisión que hay ahora mismo en la rama por defecto del repo (git ls-remote HEAD).
- * Solo deja constancia de lo instalado: no fija nada. Sin red o si falla devuelve null
- * y la instalación sigue adelante. `lsRemote` se inyecta en los tests para no salir a la red.
- */
-export function revisionOf(repo, { lsRemote = lsRemoteHead } = {}) {
-  try {
-    const sha = String(lsRemote(repoUrl(repo)) ?? "").trim().split(/\s+/)[0];
-    return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
-  } catch {
-    return null;
-  }
-}
-
-function lsRemoteHead(url) {
-  const r = spawnSync("git", ["ls-remote", url, "HEAD"], { encoding: "utf8", timeout: 20000 });
-  return r.status === 0 ? r.stdout : null;
 }

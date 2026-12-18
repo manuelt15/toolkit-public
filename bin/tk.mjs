@@ -27,8 +27,8 @@ const HELP = `Uso: tk [new|start|close] [opciones]
   tk close [--slug x]    lo mecánico del cierre: handover con huecos, índice, poda y checklist
   tk close --commit      commitea memory/ (sin push) si no quedan huecos sin rellenar
   tk skills              catálogo agrupado con estado (proyecto, global, pendiente)
-  tk skills add <id>     añade una skill al proyecto (con --install todos ejecuta su comando)
-  tk skills remove <id>  la quita del proyecto (las del flujo no se quitan)
+  tk skills add <id>     añade una skill al proyecto (las externas quedan como instalación manual: tk no las ejecuta)
+  tk skills remove <id>  la quita del proyecto (las del flujo no se quitan; una global sigue en la máquina)
   tk doctor [--fix] [--strict]  comprueba el proyecto contra el lock; --strict sale 1 si hay avisos
 
 tk new:
@@ -45,7 +45,7 @@ Sin teclado (CI, VM, la skill nuevo-proyecto): --preset y --yes o --dry-run.
   --design <x>           ruta a DESIGN.md o tokens, enlace de Figma, o "reference"
   --git <email|cuenta>   identidad de git si hay varias (con perfil: personal, trabajo...)
   --profile <ruta>       perfil propio (por defecto TOOLKIT_PROFILE o ~/.config/tk/profile.json)
-  --install <modo>       comandos de terceros: todos | proyecto | obligatorios | ninguno (por defecto ninguno)
+  --install <modo>       sin efecto en instaladores de terceros: tk ya no los ejecuta, quedan como instalación manual
   --dry-run              enseña lo que haría, sin escribir nada
   --yes                  aplica sin preguntar
   -h, --help
@@ -163,8 +163,8 @@ async function main(argv) {
       `Escribe: AGENTS.md, CLAUDE.md, memory/, toolkit.lock.json, .agents/skills/${config.modules.includes("diseno") ? ", DESIGN.md" : ""}`,
     ].join("\n");
     if (!(await w.confirmApply(summary))) { w.outro("No se ha escrito nada."); return 0; }
-    const consent = await w.askConsent(steps);
-    execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun: false, consent, tkBin: TK_BIN, home, globalSkills: detected.globalSkills });
+    w.showManualInstalls(steps);
+    execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun: false, tkBin: TK_BIN, home, globalSkills: detected.globalSkills });
     w.outro("Proyecto listo. Abre tu agente aquí: leerá AGENTS.md y memory/pending.md.");
     return 0;
   }
