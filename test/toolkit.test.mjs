@@ -1017,7 +1017,7 @@ test("doctor no trata las skills del proyecto como si fueran globales", () => {
   writeFileSync(lockP, JSON.stringify(lock, null, 2) + "\n");
 
   const r = doctor(cwd, { ...MAINT, home, globalSkills: {} });
-  assert.ok(!r.warnings.some((w) => /cierre/.test(w)), r.warnings.join("\n"));
+  assert.ok(r.warnings.some((w) => /cierre.*no verificable/.test(w)), r.warnings.join("\n"));
   doctor(cwd, { ...MAINT, home, globalSkills: {}, fix: true });
   const despues = JSON.parse(readFileSync(lockP, "utf8")).skills.find((s) => s.id === "cierre");
   assert.equal(despues.hash, null, "el arreglo de globales no rellena el hash de una skill del proyecto");

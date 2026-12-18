@@ -242,6 +242,19 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   }
 
   const lockSkills = Array.isArray(lock.skills) ? lock.skills : [];
+  // El ámbito sale del catálogo, no del lock (que viaja con el repo y puede venir de otra persona):
+  // en memoria, `scope` pasa a ser el del catálogo y todas las comprobaciones de abajo lo usan.
+  // Única discrepancia legítima: una skill de proyecto que el usuario ya tenía en global y el lock
+  // anota como global; solo vale si esa copia global existe de verdad en esta máquina.
+  // Lo declarado se restaura antes de escribir el lock: doctor no reescribe el ámbito de nadie.
+  const declarado = new Map();
+  for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {
+    const cat = catalog.skills[s.id].scope;
+    if (s.scope === cat || (s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) continue;
+    res.warnings.push(`Skill ${s.id}: el lock la anota como ${JSON.stringify(String(s.scope))} y el catálogo la tiene de ${cat}; se comprueba como de ${cat}`);
+    declarado.set(s, s.scope);
+    s.scope = cat;
+  }
   for (const s of lockSkills.filter((x) => !trusted(catalog, x?.id))) {
     res.errors.push(`El lock nombra una skill que no está en el catálogo o con un id no válido: ${JSON.stringify(String(s?.id)).slice(0, 60)}. No se toca.`);
   }
@@ -261,7 +274,8 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         else res.errors.push(`Falta la skill ${s.id} en .agents/skills`);
         continue;
       }
-      if (s.hash && hashDir(dir) !== s.hash) res.warnings.push(`${s.id} cambió respecto a la versión instalada (editada a mano); doctor no la pisa`);
+      if (typeof s.hash !== "string" || !s.hash) res.warnings.push(`${s.id}: el lock no anota su huella; no verificable (no se puede saber si está intacta)`);
+      else if (hashDir(dir) !== s.hash) res.warnings.push(`${s.id} cambió respecto a la versión instalada (editada a mano); doctor no la pisa`);
       else res.ok.push(`${s.id} intacta`);
       if (s.version && s.version !== version) res.warnings.push(`${s.id} es de tk ${s.version}; este tk es ${version}`);
     } else if (s.estado === "instalada" && !hasSkillMd(cwd, s.id)) {
@@ -315,7 +329,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
     if (fix && dir) { s.hash = hashDir(dir); lockChanged = true; res.fixed.push(`El lock anota el hash de la copia global de ${s.id}`); }
     else res.warnings.push(`Skill ${s.id}: el lock no anota ${falta} de su copia global (lock antiguo); tk doctor --fix lo rellena`);
   }
-  if (lockChanged) writeLock(cwd, lock);
+  if (lockChanged) { for (const [s, scope] of declarado) s.scope = scope; writeLock(cwd, lock); }
 
   const agentes = knownAgents(lock.agentes);
   if (agentes.includes("claude-code")) {

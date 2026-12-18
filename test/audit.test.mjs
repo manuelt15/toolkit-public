@@ -96,3 +96,41 @@ test("audit local con --staged: bloquea sin imprimir el contenido añadido", () 
     rmSync(dir, { recursive: true });
   }
 });
+
+// 18-003: el filtro del diff descartaba las líneas añadidas cuyo contenido empieza por `+`.
+function repoStaged(nombre, contenido) {
+  const dir = tmp();
+  const denylist = join(dir, "denylist.txt");
+  writeFileSync(denylist, "DATO-PRIVADO\n");
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.t", ...a], { cwd: repo });
+  git("init", "-q");
+  writeFileSync(join(repo, nombre), contenido);
+  git("add", nombre);
+  return { dir, denylist, repo };
+}
+
+test("audit --staged: una línea añadida cuyo contenido empieza por + y es privada bloquea, sin imprimirla", () => {
+  const { dir, denylist, repo } = repoStaged("notas.md", `uno\n+${MARCA}\n`);
+  try {
+    const r = sinCI(denylist, gitleaksFalso(dir), ["--staged"], repo);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /línea del diff staged/);
+    assert.doesNotMatch(r.stdout + r.stderr, /DATO-PRIVADO-QUE/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("audit --staged: la cabecera +++ b/<fichero> no cuenta como línea añadida", () => {
+  // El nombre del fichero casa con la lista privada, el contenido no: no hay nada que bloquear
+  const { dir, denylist, repo } = repoStaged("DATO-PRIVADO-fichero.md", "contenido limpio\n");
+  try {
+    const r = sinCI(denylist, gitleaksFalso(dir), ["--staged"], repo);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /audit: limpio/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

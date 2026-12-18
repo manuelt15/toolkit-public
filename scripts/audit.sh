@@ -36,8 +36,9 @@ fi
 
 if [ "${1:-}" = "--staged" ]; then
   gitleaks git --pre-commit --staged --redact --no-banner -v || fail=1
-  # Solo líneas añadidas, sin cabeceras de diff
-  hits="$(git diff --cached -U0 --no-color | grep -E '^\+[^+]' | grep -inE -f <(echo "$PATTERNS"))"
+  # Solo líneas añadidas: se saltan las cabeceras de cada fichero (hasta su primer @@), no las
+  # líneas cuyo CONTENIDO empieza por `+` (en el diff salen como `++...` y son contenido).
+  hits="$(git diff --cached -U0 --no-color | awk '/^diff --git /{h=1; next} /^@@/{h=0; next} !h && /^\+/{print}' | grep -inE -f <(echo "$PATTERNS"))"
   [ $? -le 1 ] || fail=1
 else
   dir="${1:?uso: audit.sh --staged | <carpeta>}"
