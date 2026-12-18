@@ -3,7 +3,7 @@
 // independiente en Python (ver el informe), no de este mismo módulo.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, linkSync, chmodSync, utimesSync } from "node:fs";
+import { mkdirSync, writeFileSync, symlinkSync, linkSync, chmodSync, utimesSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,8 @@ import {
   LIMITS, isFullSha, isValidFingerprint, isGithubRepo, isSafeSkillPath, isCanonicalId, validateExternalEntry,
 } from "../src/external-integrity.mjs";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-ext-int-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-ext-int-");
 function arbol(files) {
   const dir = tmp();
   for (const [rel, contenido, modo] of files) {

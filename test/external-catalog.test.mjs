@@ -2,9 +2,9 @@
 // del repo en temporales; el catálogo real se lee de catalogo/catalog.json.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, cpSync, symlinkSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { cpSync, symlinkSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { crearTmp } from "./tmp-registro.mjs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateExternalEntry } from "../src/external-integrity.mjs";
@@ -135,7 +135,7 @@ test("las propias no llevan metadatos de instalación externa", () => {
 // Copia del repo sin los pins aprobados (el real ya trae las 24 fijadas): sirve para probar el esquema
 // partiendo de «ninguna fijada». Se quitan revisión e integridad y se regenera catalog.json.
 function copiar() {
-  const dir = mkdtempSync(join(tmpdir(), "toolkit-ext-cat-"));
+  const dir = crearTmp("toolkit-ext-cat-");
   for (const d of ["modulos", "arquitecturas", "catalogo", "assets", "scripts", "src"]) cpSync(join(ROOT, d), join(dir, d), { recursive: true });
   symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
   const y = join(dir, "catalogo/skills.yaml");

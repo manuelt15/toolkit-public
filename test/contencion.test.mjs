@@ -2,8 +2,7 @@
 // ni siquiera cuando un enlace simbólico del repo apunta fuera. Enlaces reales en temporales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { applyOps, isInside, resolveInside } from "../src/project.mjs";
@@ -11,7 +10,8 @@ import { addSkill } from "../src/maintain.mjs";
 import { configFromFlags, execute } from "../src/new.mjs";
 import { close, commitClose, prunePending } from "../src/session.mjs";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-test-");
 const stamp = "20261125-1000";
 
 test("applyOps escribe dentro del proyecto y resuelve la ruta real", () => {

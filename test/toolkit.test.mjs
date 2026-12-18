@@ -1,8 +1,7 @@
 // Tests con node:test. Ninguno toca el HOME real: todos usan carpetas temporales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, cpSync, symlinkSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, cpSync, symlinkSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -15,7 +14,8 @@ import { existsSync, readlinkSync } from "node:fs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo", "catalog.json"), "utf8"));
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-test-");
 const ids = (list) => list.map((s) => s.id);
 
 // ── build del catálogo ──────────────────────────────────────────────────────

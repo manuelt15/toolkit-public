@@ -4,8 +4,7 @@
 // Todo con runner inyectado: ningún test sale a la red ni ejecuta nada.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configFromFlags, execute } from "../src/new.mjs";
@@ -19,7 +18,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // y external-catalog.test.mjs.
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
 for (const s of Object.values(catalog.skills)) if (s.modo === "automatica") { delete s.revision; delete s.integridad; }
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-cierre-skills-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-cierre-skills-");
 const quiet = () => {};
 const AGENTES = ["claude-code", "codex", "hermes-agent"];
 const MAINT = { catalog, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk" };

@@ -2,8 +2,7 @@
 // una copia intacta se comprueba. tk ya instala externas aprobadas (ver external-cli.test.mjs): aquí, el diagnóstico.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configFromFlags, execute } from "../src/new.mjs";
@@ -15,7 +14,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // revisión ni integridad (el real ya trae sus 24 fijadas; lo que dice eso lo fija external-catalog.test.mjs).
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
 for (const s of Object.values(catalog.skills)) if (s.modo === "automatica") { delete s.revision; delete s.integridad; }
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-test-");
 const quiet = () => {};
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const lockDe = (cwd) => JSON.parse(readFileSync(join(cwd, "toolkit.lock.json"), "utf8"));

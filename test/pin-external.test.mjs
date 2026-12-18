@@ -2,9 +2,9 @@
 // `skills add`) y las revisiones las inyecta el test. Nunca se ejecuta el script con --propose y red.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, cpSync, symlinkSync, readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { cpSync, symlinkSync, readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { crearTmp } from "./tmp-registro.mjs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -20,7 +20,7 @@ const CLI = createRequire(import.meta.url).resolve("skills/bin/cli.mjs");
 // del estado «ninguna fijada» (propuestas, aplicar de una en una, cobertura). Sin revisión ni integridad
 // y con la fecha de verificación de antes de fijarlas, se regenera catalog.json.
 function copiar() {
-  const dir = mkdtempSync(join(tmpdir(), "toolkit-ext-pin-"));
+  const dir = crearTmp("toolkit-ext-pin-");
   for (const d of ["modulos", "arquitecturas", "catalogo", "assets", "scripts", "src"]) cpSync(join(ROOT, d), join(dir, d), { recursive: true });
   symlinkSync(join(ROOT, "node_modules"), join(dir, "node_modules"));
   const y = join(dir, "catalogo/skills.yaml");

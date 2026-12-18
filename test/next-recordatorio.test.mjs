@@ -3,8 +3,8 @@
 // execute() y el AGENTS.md que escribe, no el texto del fuente.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { crearTmp } from "./tmp-registro.mjs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configFromFlags, execute } from "../src/new.mjs";
@@ -18,7 +18,7 @@ const who = { chosen: { label: "global", name: "Test", email: "test@example.org"
 const config = (preset) => configFromFlags(catalog, { preset, modules: [], options: preset === "saas" ? { datos: "turso" } : {}, skills: [], alsoInProject: [], description: "Web de prueba", design: { kind: "reference" } }, det, who);
 const plan = (cfg) => {
   const lines = [];
-  execute(cfg, catalog, { cwd: mkdtempSync(join(tmpdir(), "tk-next-")), ...ROOTS, dryRun: true, log: (l) => lines.push(l) });
+  execute(cfg, catalog, { cwd: crearTmp("tk-next-"), ...ROOTS, dryRun: true, log: (l) => lines.push(l) });
   return lines.join("\n");
 };
 

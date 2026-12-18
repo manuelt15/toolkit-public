@@ -1,14 +1,14 @@
 // Ayudas compartidas de los tests de TP-1218-E2 (no acaba en .test.mjs: node --test no lo ejecuta).
 import {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync, lstatSync,
+  mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync, lstatSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-e2-"));
+import { crearTmp } from "./tmp-registro.mjs";
+export const tmp = () => crearTmp("toolkit-e2-");
 export const CADENA = "CADENA-TESTIGO-E2-71c9";
 // Corta a propósito: el mensaje de JSON.parse cita solo los primeros caracteres del texto.
 export const CORTA = "ZQXV9";

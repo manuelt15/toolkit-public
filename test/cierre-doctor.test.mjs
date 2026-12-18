@@ -2,9 +2,8 @@
 // con ficheros temporales reales; ninguno lee el fuente para comparar texto.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, cpSync, rmSync, readFileSync, symlinkSync } from "node:fs";
+import { mkdirSync, writeFileSync, cpSync, rmSync, readFileSync, symlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doctor } from "../src/maintain.mjs";
@@ -13,7 +12,8 @@ import { loadProfile } from "../src/profile.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo", "catalog.json"), "utf8"));
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-cierre-doctor-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-cierre-doctor-");
 const MAINT = { catalog, root: ROOT, version: "0.0.0-test", tkBin: "/opt/tk/bin/tk" };
 
 // Proyecto mínimo con lock escrito a mano. `copias`: ids cuya carpeta se copia a .agents/skills.

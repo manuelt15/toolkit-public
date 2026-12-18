@@ -2,14 +2,14 @@
 // en "audit: limpio". Ningún test depende de que gitleaks esté instalado.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-audit-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-audit-");
 
 // El audit exige que gitleaks exista antes de validar la denylist: se le pone un
 // sustituto en el PATH para que el test funcione en CI, donde no está instalado.

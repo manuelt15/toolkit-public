@@ -2,8 +2,7 @@
 // Hallazgos toolkit-public-2026-12-18-004 y toolkit-public-2026-12-02-002.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync, lstatSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync, lstatSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -13,7 +12,8 @@ import { checkDesignFile } from "../src/design.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo", "catalog.json"), "utf8"));
-const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "tk-cierre-new-")));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => realpathSync(crearTmp("tk-cierre-new-"));
 const cli = (args, cwd, home) => spawnSync(process.execPath, [join(ROOT, "bin/tk.mjs"), ...args], {
   cwd, encoding: "utf8", env: { ...process.env, TOOLKIT_HOME: home },
 });

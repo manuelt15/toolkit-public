@@ -2,13 +2,13 @@
 // escrituras atómicas y lock con forma mínima. Todo con ficheros temporales reales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, chmodSync, symlinkSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, chmodSync, symlinkSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { execFileSync } from "node:child_process";
 import { startBrief, close, checklist, prunePending } from "../src/session.mjs";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-sesion-"));
+import { crearTmp } from "./tmp-registro.mjs";
+const tmp = () => crearTmp("toolkit-sesion-");
 const CADENA = "CADENA-TESTIGO-PRIVADA-8f3a";
 
 /** @param {{ pending?: string, lessons?: string }} [opts] */

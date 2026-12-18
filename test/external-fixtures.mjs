@@ -1,14 +1,14 @@
 // Apoyo común de los tests de la instalación segura de externas (TP-1218-2A-A).
 // Nada de aquí lanza un proceso: el runner falso escribe fixtures dentro del temporal simulado,
 // y la huella, el lock y el commit que se comprueban después son los reales.
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync, chmodSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { hashExternalDirV1 } from "../src/external-integrity.mjs";
 
 export const SHA = "5a6667828c196eb777dd1dc55189464b6f08a333";
 export const SHA2 = "9f1c7b3e5d2a48c6b0e1f7a39d84c25e6b7a0c13";
-export const tmp = (p = "toolkit-ext-") => mkdtempSync(join(tmpdir(), p));
+import { crearTmp } from "./tmp-registro.mjs";
+export const tmp = (p = "toolkit-ext-") => crearTmp(p);
 
 export const skillFiles = (id = "tdd") => [
   ["SKILL.md", `---\nname: ${id}\ndescription: prueba\n---\n\nContenido de ${id}.\n`],
