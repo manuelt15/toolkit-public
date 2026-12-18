@@ -417,12 +417,12 @@ function prepararConSistema(sistema) {
 }
 const sh = (orden, env) => spawnSync("/bin/sh", ["-c", orden], { env, encoding: "utf8" });
 
-test("S3: el PATH del instalador solo tiene un enlace a git: gh y ssh del sistema no existen para él", () => {
+test("S3: el PATH del instalador solo tiene el git (un envoltorio, ver e4-s3): gh y ssh del sistema no existen para él", () => {
   const sistema = sistemaInerte();
   const { r, env, enBin } = prepararConSistema(sistema);
   assert.equal(env.PATH, join(r.root, "bin"), "PATH propio y único");
   assert.deepEqual(enBin, ["git"]);
-  assert.equal(readlinkSync(join(r.root, "bin/git")), join(sistema.dir, "git"));
+  assert.match(readFileSync(join(r.root, "bin/git"), "utf8"), new RegExp(`exec '${join(sistema.dir, "git").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}' "\\$@"`));
   const buscar = sh("command -v git; command -v gh || echo SIN-GH; command -v ssh || echo SIN-SSH", env);
   assert.equal(buscar.stdout, `${join(r.root, "bin/git")}\nSIN-GH\nSIN-SSH\n`);
   assert.ok(!existsSync(sistema.marca), "ningún doble se ejecutó");

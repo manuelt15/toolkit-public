@@ -88,12 +88,15 @@ tk puede instalar por ti las skills de otras personas, de forma segura y a la vi
 3. **Las instala en una carpeta temporal** con el instalador `skills@1.11.0` que viaja
    fijado dentro de tk (nunca el que haya en tu `PATH`), con un entorno propio y sin tus
    credenciales. El entorno se construye desde cero: `HOME` y carpetas de caché temporales,
-   sin `SSH_AUTH_SOCK` ni tokens, y el `PATH` es una carpeta con un único enlace a `git`
-   (no hay `gh` ni `ssh` que encontrar). `git` solo admite HTTPS, no usa ningún asistente de
-   credenciales, y las URL SSH de GitHub se reescriben a `https://github.com/`; si algo
-   intentara SSH de todos modos, falla en vez de usar tus claves. Es una barrera, no un
-   aislamiento del sistema: ese instalador sigue siendo código que corre con tu usuario, y
-   tk no limita lo que ese código haga con tus ficheros o con la red.
+   sin `SSH_AUTH_SOCK` ni tokens, y el `PATH` es una carpeta con un único `git` (no hay `gh` ni
+   `ssh` que encontrar). Ese `git` es un envoltorio de tk que, justo antes de ejecutar el git
+   del sistema, fija `GIT_ALLOW_PROTOCOL=https` y `GIT_PROTOCOL_FROM_USER=0`: git rechaza
+   `git://`, `ssh://`, `http://` y `file://` (también en los submódulos y las redirecciones,
+   que heredan ese entorno), aunque el instalador intente ampliar la lista de protocolos. No usa
+   ningún asistente de credenciales y las URL SSH de GitHub se reescriben a
+   `https://github.com/`; si algo intentara SSH de todos modos, falla en vez de usar tus
+   claves. Es una barrera, no un aislamiento del sistema: ese instalador sigue siendo código
+   que corre con tu usuario, y tk no limita lo que ese código haga con tus ficheros o con la red.
 4. **Verifica antes de activar**: origen, commit y contenido (huella SHA-256 completa) tienen
    que coincidir con el catálogo aprobado que viaja en el paquete. Si algo no cuadra, se
    descarta y no queda nada. Solo entonces se copia a `.agents/skills/<id>` (proyecto) o a

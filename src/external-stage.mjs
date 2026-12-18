@@ -9,7 +9,7 @@
 // que no recibe tokens ni configuración tuyos. No se anuncia aislamiento absoluto.
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, chmodSync, rmSync, readdirSync, lstatSync, readFileSync, existsSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, chmodSync, rmSync, readdirSync, lstatSync, readFileSync, existsSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, relative, isAbsolute } from "node:path";
 import { inventoryExternalDirV1, validateExternalEntry, ExternalIntegrityError, isCanonicalId, isGithubRepo, isFullSha, isSafeSkillPath } from "./external-integrity.mjs";
@@ -72,7 +72,9 @@ export const buildAddArgv = ({ execPath = process.execPath, cli, repo, revision,
 // fallo de autenticación en una URL https de GitHub, reintenta con `gh repo clone` (l.548-590, el `gh` del PATH) y
 // luego por SSH (l.754-767, con GIT_SSH_COMMAND de su propio entorno o `ssh -o BatchMode=yes`); además fuerza
 // GIT_ALLOW_PROTOCOL con ssh (l.173), así que ese filtro no sirve. Lo que sí funciona con ese código:
-//  · PATH propio con un único enlace a `git`: `gh` y `ssh` no existen para él (ENOENT → el reintento se salta);
+//  · PATH propio con un único `git` (un envoltorio, writeGitWrapper): `gh` y `ssh` no existen para él (ENOENT → el reintento se salta);
+//    el envoltorio impone GIT_ALLOW_PROTOCOL=https y GIT_PROTOCOL_FROM_USER=0 justo antes de ejecutar el git real, así que ni
+//    la ruta de submódulos ni una redirección pueden salirse de HTTPS aunque skills pise la variable (l.173-174, 266-274, 727);
 //  · GIT_SSH_COMMAND=false (builtin del shell): si llegase a intentarse SSH, falla sin usar ninguna identidad;
 //  · GIT_CONFIG_COUNT/KEY/VALUE (los copia su gitEnvForOtherRepo): reescriben cualquier URL SSH de GitHub a https y
 //    vacían credential.helper;
@@ -91,6 +93,33 @@ export function findGit({ systemPath = SYSTEM_PATH, exists = existsSync } = {}) 
     if (exists(d) && exists(p)) return p;
   }
   return null;
+}
+
+/**
+ * Crea `<binDir>/git`: un envoltorio que fija la política de protocolos de git y hace `exec` del git real (ruta absoluta).
+ * skills 1.11.0 pisa GIT_ALLOW_PROTOCOL con https:http:ssh:git en cada llamada (dist/_chunks/git.mjs l.173-174, 266-274,
+ * 727) y su ruta de submódulos acepta el mismo host sin exigir esquema; el envoltorio vuelve a imponerla DESPUÉS, justo
+ * antes de ejecutar git, y los procesos hijos de git (los de los submódulos) heredan el entorno. Según la documentación
+ * de git (git-config «protocol.allow»; git «GIT_ALLOW_PROTOCOL» y «GIT_PROTOCOL_FROM_USER»): GIT_ALLOW_PROTOCOL=https equivale a
+ * protocol.allow=never con protocol.https.allow=always y manda sobre la configuración; GIT_PROTOCOL_FROM_USER=0
+ * desactiva además los protocolos de política «user». Las redirecciones de http usan la misma política en curl, así que
+ * una redirección a http, git o ssh se rechaza.
+ */
+export function writeGitWrapper(binDir, realGit) {
+  const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const script = [
+    "#!/bin/sh",
+    "# tk: este git solo habla HTTPS (ver writeGitWrapper en src/external-stage.mjs)",
+    "GIT_ALLOW_PROTOCOL=https",
+    "GIT_PROTOCOL_FROM_USER=0",
+    "export GIT_ALLOW_PROTOCOL GIT_PROTOCOL_FROM_USER",
+    `exec ${q(realGit)} "$@"`,
+    "",
+  ].join("\n");
+  const p = join(binDir, "git");
+  writeFileSync(p, script, { mode: 0o755, flag: "wx" });
+  chmodSync(p, 0o755);
+  return p;
 }
 
 export function buildEnv(root) {
@@ -231,7 +260,7 @@ export function prepareExternal(entry, { runner = defaultRunner, tmpBase = tmpdi
     root = mkdtempSync(join(tmpBase, "tk-ext-"));
     chmodSync(root, 0o700);
     for (const d of ["work", "home", "tmp", "config", "cache", "bin"]) { mkdirSync(join(root, d), { mode: 0o700 }); chmodSync(join(root, d), 0o700); }
-    symlinkSync(git, join(root, "bin", "git")); // lo único que hay en su PATH: sin gh ni ssh (ver buildEnv)
+    writeGitWrapper(join(root, "bin"), git); // lo único que hay en su PATH: sin gh ni ssh, y un git que solo habla HTTPS (ver buildEnv)
     const work = join(root, "work");
 
     const argv = buildAddArgv({ execPath, cli, repo: entry.repo, revision: entry.revision, id: entry.id });
