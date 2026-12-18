@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync,
   renameSync, symlinkSync, readlinkSync, lstatSync, appendFileSync, realpathSync, statSync,
-  unlinkSync, openSync, closeSync, rmSync, rmdirSync, fchmodSync, chmodSync,
+  unlinkSync, openSync, closeSync, fstatSync, rmSync, rmdirSync, fchmodSync, chmodSync,
 } from "node:fs";
 import { join, dirname, basename, extname, relative, sep } from "node:path";
 import { sameLink } from "./links.mjs";
@@ -349,7 +349,14 @@ function rollbackOps(undo) {
 }
 
 /** Crea una carpeta propia con mkdir; solo devuelve la entrada de deshacer si la creó y pudo confirmar su identidad. */
-/** @returns {Array<{ what: string, run: () => void }>} */
+/**
+ * La identidad de la carpeta no puede ser solo el inodo: en ext4/Linux, borrar una carpeta y crear otra en la
+ * misma ruta reutiliza el número. Por eso (1) se mantiene abierta la carpeta creada hasta que acaba applyOps:
+ * un inodo con un descriptor abierto no se libera, así que nadie puede recibir su número; y (2) además se
+ * compara la fecha de nacimiento (ns), por si el descriptor no pudo cubrir el caso. `close` lo llama applyOps
+ * al terminar, haya ido bien o mal.
+ * @returns {Array<{ what: string, run: () => void, close?: () => void }>}
+ */
 function crearCarpetaPropia(d) {
   try {
     mkdirSync(d);
@@ -357,12 +364,24 @@ function crearCarpetaPropia(d) {
     if (/** @type {any} */ (e).code === "EEXIST") return []; // otro proceso se adelantó: no es nuestra y no se borra
     throw e;
   }
-  let creada;
-  try { creada = lstatSync(d); } catch { return []; } // sin identidad confirmada no se podrá borrar con seguridad
-  return [{ what: `carpeta ${d}`, run: () => {
+  let creada, fd;
+  try {
+    creada = lstatSync(d, { bigint: true });
+    fd = openSync(d, "r");
+  } catch { return []; } // sin identidad confirmada no se podrá borrar con seguridad
+  /** @param {import("node:fs").BigIntStats} a @param {import("node:fs").BigIntStats} b */
+  const igual = (a, b) => a.ino === b.ino && a.dev === b.dev && a.birthtimeNs === b.birthtimeNs;
+  const abierta = fd;
+  const cerrar = () => { try { closeSync(abierta); } catch { /* ya cerrado */ } };
+  let tomada;
+  try { tomada = fstatSync(abierta, { bigint: true }); } catch { cerrar(); return []; }
+  // Entre el mkdir y el open otro proceso pudo sustituirla: lo abierto tiene que ser lo creado
+  if (!igual(tomada, creada)) { cerrar(); return []; }
+  return [{ what: `carpeta ${d}`, close: cerrar, run: () => {
     let st;
-    try { st = lstatSync(d); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT") return; throw e; }
+    try { st = lstatSync(d, { bigint: true }); } catch (e) { if (/** @type {any} */ (e).code === "ENOENT") return; throw e; }
     if (!st.isDirectory() || st.isSymbolicLink() || st.ino !== creada.ino || st.dev !== creada.dev) throw new Error("ya no es la carpeta que se creó: no se borra");
+    if (st.birthtimeNs !== creada.birthtimeNs) throw new Error("ya no es la carpeta que se creó (otra fecha de nacimiento, mismo inodo): no se borra");
     if (readdirSync(d).length) throw new Error("no está vacía: no se borra");
     rmdirSync(d);
   } }];
@@ -401,22 +420,27 @@ export function applyOps(cwd, ops, { dryRun = false, stamp }) {
     }
     return null;
   });
-  /** @type {Array<{ what: string, run: () => void }>} */
+  /** @type {Array<{ what: string, run: () => void, close?: () => void }>} */
   const undo = [];
   let actual = null;
   try {
-    for (const [i, op] of ops.entries()) {
-      actual = op;
-      applyOne(op, destinos[i], origenes[i], { dryRun, stamp, say, undo });
+    try {
+      for (const [i, op] of ops.entries()) {
+        actual = op;
+        applyOne(op, destinos[i], origenes[i], { dryRun, stamp, say, undo });
+      }
+    } catch (e) {
+      const fallos = rollbackOps(undo);
+      const donde = actual ? `${actual.path}: ` : "";
+      const motivo = e.code ?? e.message;
+      if (fallos.length) {
+        throw new Error(`${donde}falló al aplicar (${motivo}) y NO se pudo revertir del todo: ${fallos.join("; ")}. Revisa esas rutas a mano; las copias .bak-toolkit-${stamp} conservan lo anterior.`, { cause: e });
+      }
+      throw new Error(`${donde}falló al aplicar (${motivo}). Se ha revertido todo lo aplicado: el proyecto queda como estaba.`, { cause: e });
     }
-  } catch (e) {
-    const fallos = rollbackOps(undo);
-    const donde = actual ? `${actual.path}: ` : "";
-    const motivo = e.code ?? e.message;
-    if (fallos.length) {
-      throw new Error(`${donde}falló al aplicar (${motivo}) y NO se pudo revertir del todo: ${fallos.join("; ")}. Revisa esas rutas a mano; las copias .bak-toolkit-${stamp} conservan lo anterior.`, { cause: e });
-    }
-    throw new Error(`${donde}falló al aplicar (${motivo}). Se ha revertido todo lo aplicado: el proyecto queda como estaba.`, { cause: e });
+  } finally {
+    // Las carpetas creadas se sostienen abiertas hasta aquí (ver crearCarpetaPropia): se sueltan siempre
+    for (const u of undo) u.close?.();
   }
   return report;
 }

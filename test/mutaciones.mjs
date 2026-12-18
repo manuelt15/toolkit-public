@@ -315,6 +315,14 @@ export const MUTANTES = [
   { id: "e6-s11-shared-global-nunca", file: "src/links.mjs", desc: "shared no reconoce nunca un ~/.claude/skills global que sí es el enlace a ~/.agents/skills",
     old: "(carpeta.state === \"visible\" || (proyecto",
     new: "(false || (proyecto" },
+  // ── TP-1218-E9: identidad de la carpeta del rollback fiable en Linux (reutilización de inodo)
+  { id: "e9-nacimiento-ignorado", file: "src/project.mjs", desc: "el rollback da por suya una carpeta con el mismo inodo aunque haya nacido en otro instante",
+    old: "    if (st.birthtimeNs !== creada.birthtimeNs) throw new Error(\"ya no es la carpeta que se creó (otra fecha de nacimiento, mismo inodo): no se borra\");\n",
+    new: "" },
+  { id: "e9-carpeta-no-se-sostiene", file: "src/project.mjs", desc: "applyOps no mantiene abierta la carpeta que creó y su inodo puede reutilizarse",
+    old: "    fd = openSync(d, \"r\");\n", new: "    fd = openSync(\".\", \"r\");\n" },
+  { id: "e9-carpeta-no-se-suelta", file: "src/project.mjs", desc: "applyOps deja abierto el descriptor de la carpeta que creó al terminar",
+    old: "    for (const u of undo) u.close?.();\n", new: "    void undo;\n" },
   // TP-1218-TMPTK: el temporal de cada ejecución es propio y se borra.
   { id: "tmptk-envoltorio-no-borra", file: "scripts/con-temporal.mjs", desc: "el envoltorio deja la raíz de la ejecución en el temporal",
     old: "      try { borrarRaiz(raiz); } catch (e) { return falla(e); }\n",
