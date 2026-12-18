@@ -2,13 +2,13 @@
 // ni siquiera cuando un enlace simbólico del repo apunta fuera. Enlaces reales en temporales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, symlinkSync, realpathSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { applyOps, isInside, resolveInside } from "../src/project.mjs";
 import { addSkill } from "../src/maintain.mjs";
-import { close, commitClose } from "../src/session.mjs";
+import { close, commitClose, prunePending } from "../src/session.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-test-"));
 const stamp = "20261125-1000";
@@ -93,4 +93,49 @@ test("tk close --commit no archiva pending fuera cuando memory/ es un enlace", (
   );
   assert.deepEqual(readdirSync(fuera), ["pending.md"]);
   assert.equal(readFileSync(join(fuera, "pending.md"), "utf8"), pending);
+});
+
+// Enlaces ROTOS (destino inexistente): realpath da ENOENT y la escritura crearía el destino fuera
+test("resolveInside rechaza un enlace roto que apunta fuera del proyecto", () => {
+  const cwd = tmp(), fuera = tmp();
+  const destino = join(fuera, "no-existe.md");
+  symlinkSync(destino, join(cwd, "colgante.md"));
+  assert.throws(
+    () => resolveInside(cwd, "colgante.md"),
+    (e) => e instanceof Error && /enlace roto/.test(e.message),
+  );
+  assert.equal(existsSync(destino), false);
+});
+
+test("resolveInside rechaza un enlace roto en un directorio intermedio", () => {
+  const cwd = tmp(), fuera = tmp();
+  symlinkSync(join(fuera, "no-existe"), join(cwd, "memory"));
+  assert.throws(() => resolveInside(cwd, "memory/MEMORY.md"), /enlace roto/);
+});
+
+test("prunePending no crea pending-archive.md fuera cuando es un enlace roto", () => {
+  const cwd = tmp(), fuera = tmp();
+  mkdirSync(join(cwd, "memory"));
+  writeFileSync(join(cwd, "memory/pending.md"), "# P\n\n## ✅ Hecho X\ndetalle\n");
+  const destino = join(fuera, "archivo.md");
+  symlinkSync(destino, join(cwd, "memory/pending-archive.md"));
+  assert.throws(() => prunePending(join(cwd, "memory"), "2026-12-18", { cwd }), /enlace roto/);
+  assert.equal(existsSync(destino), false);
+});
+
+test("applyOps no crea fuera un .gitignore que es un enlace roto", () => {
+  const cwd = tmp(), fuera = tmp();
+  const destino = join(fuera, "zshrc");
+  symlinkSync(destino, join(cwd, ".gitignore"));
+  assert.throws(
+    () => applyOps(cwd, [{ type: "lines", path: ".gitignore", lines: ["node_modules/"] }], { stamp }),
+    /enlace roto/,
+  );
+  assert.equal(existsSync(destino), false);
+});
+
+test("un enlace roto con destino dentro del proyecto tambien se rechaza", () => {
+  const cwd = tmp();
+  symlinkSync(join(cwd, "no-existe.md"), join(cwd, "colgante.md"));
+  assert.throws(() => resolveInside(cwd, "colgante.md"), /enlace roto/);
 });

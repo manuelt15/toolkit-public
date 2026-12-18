@@ -205,6 +205,10 @@ export function resolveInside(cwd, rel, { realpath = realpathSync } = {}) {
     } catch (e) {
       // Solo se sube al padre si lo que falla es la existencia; un bloqueo se propaga tal cual
       if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+      // realpath da ENOENT también con un enlace roto: la escritura crearía su destino. Se rechaza
+      let st = null;
+      try { st = lstatSync(base); } catch { /* no existe de verdad: se sube al padre */ }
+      if (st?.isSymbolicLink()) throw new Error(`${rel} atraviesa un enlace roto (${base}). No se escribe ahí.`);
       const parent = dirname(base);
       if (parent === base) throw new Error(`${rel} no se puede resolver dentro de ${root}. No se escribe ahí.`);
       tail = [basename(base), ...tail];
