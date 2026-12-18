@@ -2,7 +2,7 @@
 // El juicio (qué se hizo, qué queda, qué se decidió) lo pone el agente con la skill `cierre`:
 // close deja huecos marcados y `close --commit` se niega a commitear mientras quede alguno.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, appendFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, statSync, renameSync, unlinkSync } from "node:fs";
 import { join, basename, dirname, relative } from "node:path";
 import { resolveInside } from "./project.mjs";
 
@@ -26,6 +26,19 @@ function readInside(cwd, rel, avisos = null) {
     throw e;
   }
   return readFileSync(abs, "utf8");
+}
+
+// Escritura atómica: temporal en la misma carpeta que el destino y rename. Quien llama ya
+// pasó el destino por resolveInside (contención comprobada).
+function writeAtomic(dest, content) {
+  const tmp = join(dirname(dest), `.${basename(dest)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    writeFileSync(tmp, content);
+    renameSync(tmp, dest);
+  } catch (e) {
+    try { unlinkSync(tmp); } catch { /* el temporal no llegó a crearse */ }
+    throw e;
+  }
 }
 
 function readLock(cwd) {
@@ -122,9 +135,9 @@ export function prunePending(memDir, today, { cwd = dirname(memDir) } = {}) {
   let body = moved.join("");
   if (!body.endsWith("\n")) body += "\n";
   const stamp = `\n<!-- archivado ${today} desde pending.md -->\n\n`;
-  if (existsSync(archive)) appendFileSync(archive, stamp + body);
-  else writeFileSync(archive, ARCHIVE_HEAD + stamp + body);
-  writeFileSync(pendingDest, (intro + keep.join("")).replace(/\n+$/, "") + "\n");
+  if (existsSync(archive)) writeAtomic(archive, readFileSync(archive, "utf8") + stamp + body);
+  else writeAtomic(archive, ARCHIVE_HEAD + stamp + body);
+  writeAtomic(pendingDest, (intro + keep.join("")).replace(/\n+$/, "") + "\n");
   return moved.map((s) => s.split("\n", 1)[0]);
 }
 
@@ -228,11 +241,11 @@ export function close(cwd, { slug = undefined, today, log = console.log }) {
       "",
     ].join("\n");
     mkdirSync(resolveInside(cwd, "memory/handovers-archive"), { recursive: true });
-    writeFileSync(resolveInside(cwd, `memory/handovers-archive/${file}`), body);
+    writeAtomic(resolveInside(cwd, `memory/handovers-archive/${file}`), body);
     const idx = resolveInside(cwd, "memory/MEMORY.md");
     const line = `- [Handover ${today}: ${s}](handovers-archive/${file}) - ${HUECO}`;
     const text = readInside(cwd, "memory/MEMORY.md");
-    writeFileSync(idx, text.replace(/\n*$/, "\n") + line + "\n");
+    writeAtomic(idx, text.replace(/\n*$/, "\n") + line + "\n");
     log(`+ memory/handovers-archive/${file}`);
     log("+ línea en memory/MEMORY.md");
   } else {

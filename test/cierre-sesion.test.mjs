@@ -2,10 +2,11 @@
 // escrituras atómicas y lock con forma mínima. Todo con ficheros temporales reales.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, symlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, chmodSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startBrief, close, checklist } from "../src/session.mjs";
+import { execFileSync } from "node:child_process";
+import { startBrief, close, checklist, prunePending } from "../src/session.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "toolkit-sesion-"));
 const CADENA = "CADENA-TESTIGO-PRIVADA-8f3a";
@@ -97,4 +98,42 @@ test("close: si git falla no responde «Nada que cerrar» y avisa de que no pudo
   );
   assert.ok(!lines.some((l) => /Nada que cerrar/.test(l)), lines.join("\n"));
   assert.deepEqual(readdirSync(join(cwd, "memory/handovers-archive")), []);
+});
+
+// ── toolkit-public-2026-12-02-007: escrituras atómicas en el cierre ─────────
+
+test("prunePending escribe con temporal y, si no puede escribir, pending.md y su archivo quedan intactos", () => {
+  const cwd = tmp();
+  const mem = join(cwd, "memory");
+  mkdirSync(mem);
+  const pending = "# Pendientes\n\n## ⏳ Abierto\n- a\n\n## ✅ Hecho X\ndetalle\n";
+  const archivo = "# Pendientes archivados\n\n## ✅ Viejo\n";
+  writeFileSync(join(mem, "pending.md"), pending);
+  writeFileSync(join(mem, "pending-archive.md"), archivo);
+  chmodSync(mem, 0o555); // sin permiso de escritura: el temporal no se puede crear
+  try {
+    assert.throws(() => prunePending(mem, "2026-12-18", { cwd }));
+    assert.equal(readFileSync(join(mem, "pending.md"), "utf8"), pending);
+    assert.equal(readFileSync(join(mem, "pending-archive.md"), "utf8"), archivo);
+  } finally {
+    chmodSync(mem, 0o755);
+  }
+});
+
+test("close escribe el handover y MEMORY.md con temporal: si falla, MEMORY.md queda intacto", () => {
+  const cwd = proyecto();
+  const mem = join(cwd, "memory");
+  const memoria = "# Memoria\n\nlinea vieja\n";
+  writeFileSync(join(mem, "MEMORY.md"), memoria);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.t", ...args], { cwd, stdio: "ignore" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "inicio");
+  chmodSync(mem, 0o555); // el temporal de MEMORY.md no se puede crear
+  try {
+    assert.throws(() => close(cwd, { today: "2026-12-18", slug: "atomico", log: () => {} }));
+    assert.equal(readFileSync(join(mem, "MEMORY.md"), "utf8"), memoria);
+    assert.deepEqual(readdirSync(mem).filter((f) => f.includes(".tmp-")), []);
+  } finally {
+    chmodSync(mem, 0o755);
+  }
 });
