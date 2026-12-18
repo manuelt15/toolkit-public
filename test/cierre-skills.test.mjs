@@ -151,6 +151,14 @@ test("doctor --fix no rellena hash ni revisión de una externa global con lo que
   assert.ok(!h.revision);
 });
 
+test("doctor: una externa global instalada sin hash da un solo aviso de huella, no dos", () => {
+  const cwd = tmp();
+  montar(cwd, { runner: sinInstaladores });
+  marcar(cwd, "humanizer", { estado: "instalada", hash: null });
+  const r = doctor(cwd, MAINT);
+  assert.equal(r.warnings.filter((w) => /humanizer.*huella/.test(w)).length, 1, r.warnings.join("\n"));
+});
+
 test("doctor: una externa pendiente avisa de instalación manual sin afirmar que está instalada", () => {
   const cwd = tmp();
   montar(cwd, { runner: sinInstaladores });
