@@ -407,6 +407,29 @@ test("una global distinta nunca se sobrescribe, ni con --reinstall --install tod
   assert.match(leer(join(cwd, "memory/pending.md")), /Revisar la skill `grill-me`: Conflicto/);
 });
 
+test("tk skills add sin consent (el valor por defecto) no instala nada aunque haya pins", () => {
+  const cat = fx(["tdd", "grill-me"]);
+  const { cwd, home } = preparar(cat);
+  const runner = runnerPara(cat);
+  const lines = [];
+  for (const id of ["tdd", "grill-me"]) agregar(cwd, home, cat, id, { runner, log: (l) => lines.push(l) });
+  assert.equal(runner.calls.length, 0);
+  assert.deepEqual(["tdd", "grill-me"].map((id) => entrada(cwd, id).estado), ["pendiente", "pendiente"]);
+  assert.match(lines.join("\n"), /Pendientes por consentimiento: 1\n/);
+});
+
+test("skills add: un paso manual (plugin o fuente web) nunca se ejecuta, ni con todos, y queda anotado con su motivo", () => {
+  const cat = fx(BASE);
+  const { cwd, home } = preparar(cat);
+  const runner = runnerPara(cat);
+  const lines = [];
+  agregar(cwd, home, cat, "stripe", { consent: "todos", runner, log: (l) => lines.push(l) });
+  assert.equal(runner.calls.length, 0);
+  assert.equal(entrada(cwd, "stripe").estado, "pendiente");
+  assert.match(lines.join("\n"), /Pasos manuales \(tk no los ejecutará\)[\s\S]*motivo: Fuente web/);
+  assert.match(leer(join(cwd, "memory/pending.md")), /- Paso manual: /);
+});
+
 // ── skills remove ────────────────────────────────────────────────────────────
 
 test("remove de una global: la desvincula del lock y nunca borra ni lanza un proceso", () => {
