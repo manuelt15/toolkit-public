@@ -9,7 +9,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configFromFlags, execute } from "../src/new.mjs";
 import { addSkill, removeSkill, doctor } from "../src/maintain.mjs";
-import { externalSteps, runApproved, installApproved } from "../src/external.mjs";
+import { externalSteps, runApproved, installApproved, runSteps } from "../src/external.mjs";
+import * as wizard from "../src/wizard.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(readFileSync(join(ROOT, "catalogo/catalog.json"), "utf8"));
@@ -73,6 +74,30 @@ test("ningún paso de instalación del catálogo está aprobado, y runApproved n
   assert.ok(runs.length > 10, "el catálogo debe traer instaladores para que el test diga algo");
   assert.ok(runs.every((s) => installApproved(s) === false));
   assert.deepEqual(runApproved(todos, { cwd: tmp(), runner: () => assert.fail("no debe ejecutar nada") }), []);
+});
+
+// ── el runner por defecto no ejecuta nada bajo los tests ─────────────────────
+
+test("el runner por defecto se niega a ejecutar bajo node --test, aunque un mutante apruebe instaladores", () => {
+  // argv inofensivo: si el runner no se negara, solo se lanzaría `node --version`
+  const paso = { id: "x", kind: "run", argv: ["node", "--version"], text: "node --version" };
+  assert.throws(() => runSteps([paso], { cwd: tmp() }), /no ejecuta instaladores bajo los tests/);
+});
+
+// ── wizard: ya no pregunta si ejecutar, informa de los comandos manuales ─────
+
+test("el wizard lista los comandos manuales con su advertencia y no pregunta si ejecutarlos", () => {
+  const steps = externalSteps(catalog, [{ id: "tdd" }, { id: "grill-me" }], AGENTES);
+  const salida = [];
+  const escribir = process.stdout.write;
+  process.stdout.write = (t) => { salida.push(String(t)); return true; };
+  try { wizard.showManualInstalls(steps); } finally { process.stdout.write = escribir; }
+  const out = salida.join("");
+  assert.match(out, /npx skills add mattpocock\/skills --skill tdd/);
+  assert.match(out, /npx skills add mattpocock\/skills --skill grill-me -g/);
+  assert.match(out, /\(a mano; tk no ha verificado ese contenido\)/);
+  assert.doesNotMatch(out, /Ejecuto/);
+  assert.equal("askConsent" in wizard, false, "la pregunta de consentimiento ya no existe");
 });
 
 // ── 12-18-002: remove no desinstala globales ─────────────────────────────────

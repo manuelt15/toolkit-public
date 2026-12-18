@@ -58,6 +58,8 @@ export function installApproved(step) {
 export const runApproved = (steps, opts) => runSteps(steps.filter((s) => s.kind === "run" && installApproved(s)), opts);
 
 function defaultRunner(argv, cwd) {
+  // node --test define NODE_TEST_CONTEXT en los procesos de test: ahí nunca se lanza nada de verdad
+  if (process.env.NODE_TEST_CONTEXT) throw new Error(`tk no ejecuta instaladores bajo los tests (${argv.join(" ")}): inyecta un runner`);
   const r = spawnSync(argv[0], argv.slice(1), { cwd, stdio: "inherit" });
   return r.status === 0;
 }

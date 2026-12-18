@@ -156,8 +156,8 @@ async function main(argv) {
       `Escribe: AGENTS.md, CLAUDE.md, memory/, toolkit.lock.json, .agents/skills/${config.modules.includes("diseno") ? ", DESIGN.md" : ""}`,
     ].join("\n");
     if (!(await w.confirmApply(summary))) { w.outro("No se ha escrito nada."); return 0; }
-    const consent = await w.askConsent(steps);
-    execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun: false, consent, tkBin: TK_BIN, home, globalSkills: detected.globalSkills });
+    w.showManualInstalls(steps);
+    execute(config, catalog, { cwd, root: ROOT, version: VERSION, dryRun: false, tkBin: TK_BIN, home, globalSkills: detected.globalSkills });
     w.outro("Proyecto listo. Abre tu agente aquí: leerá AGENTS.md y memory/pending.md.");
     return 0;
   }
