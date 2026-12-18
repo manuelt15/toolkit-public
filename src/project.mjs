@@ -213,9 +213,9 @@ export function resolveInside(cwd, rel, { realpath = realpathSync } = {}) {
       // realpath da ENOENT también con un enlace roto: la escritura crearía su destino. Se rechaza
       let st = null;
       try { st = lstatSync(base); } catch { /* no existe de verdad: se sube al padre */ }
-      if (st?.isSymbolicLink()) throw new Error(`${rel} atraviesa un enlace roto (${base}). No se escribe ahí.`);
+      if (st?.isSymbolicLink()) throw new Error(`${rel} atraviesa un enlace roto (${base}). No se escribe ahí.`, { cause: e });
       const parent = dirname(base);
-      if (parent === base) throw new Error(`${rel} no se puede resolver dentro de ${root}. No se escribe ahí.`);
+      if (parent === base) throw new Error(`${rel} no se puede resolver dentro de ${root}. No se escribe ahí.`, { cause: e });
       tail = [basename(base), ...tail];
       base = parent;
     }

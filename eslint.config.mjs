@@ -1,4 +1,4 @@
-// ESLint 9 (flat config). Reglas de corrección para Node ESM; de estilo no se pone nada.
+// ESLint 10 (flat config). Reglas de corrección para Node ESM; de estilo no se pone nada.
 import js from "@eslint/js";
 import globals from "globals";
 

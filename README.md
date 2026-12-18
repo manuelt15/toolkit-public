@@ -101,7 +101,7 @@ escriben en el proyecto.
 
 ```bash
 npm test            # tests del CLI y del catálogo
-npm run lint        # ESLint 9
+npm run lint        # ESLint 10
 npm run typecheck   # tsc sobre el JS (allowJs + checkJs)
 ```
 

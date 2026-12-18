@@ -48,7 +48,7 @@ function readLock(cwd) {
   try {
     lock = JSON.parse(readFileSync(p, "utf8"));
   } catch (e) {
-    throw new Error(`toolkit.lock.json no es JSON válido: ${e.message}`);
+    throw new Error(`toolkit.lock.json no es JSON válido: ${e.message}`, { cause: e });
   }
   // Forma mínima para poder leer y escribir sin reventar a mitad del cierre
   if (!lock || typeof lock !== "object" || Array.isArray(lock)) {
@@ -309,7 +309,7 @@ export function commitClose(cwd, { today, log = console.log }) {
   try {
     execFileSync("git", ["commit", "-q", "-m", `docs(memory): update - ${subject}`, "--", "memory/"], { cwd, stdio: ["ignore", "pipe", "pipe"] });
   } catch (e) {
-    throw new Error(`git commit falló: ${(e.stderr ?? "").toString().trim() || e.message}`);
+    throw new Error(`git commit falló: ${(e.stderr ?? "").toString().trim() || e.message}`, { cause: e });
   }
   log(`+ commit ${git(cwd, ["log", "-1", "--format=%h %s"])} (sin push)`);
   return { committed: true };
