@@ -2,9 +2,9 @@
 // El juicio (qué se hizo, qué queda, qué se decidió) lo pone el agente con la skill `cierre`:
 // close deja huecos marcados y `close --commit` se niega a commitear mientras quede alguno.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, readdirSync, mkdirSync, statSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, statSync } from "node:fs";
 import { join, basename, dirname, relative } from "node:path";
-import { resolveInside } from "./project.mjs";
+import { resolveInside, writeAtomicExclusive } from "./project.mjs";
 
 export const HUECO = "<!-- tk:rellenar -->";
 
@@ -28,18 +28,9 @@ function readInside(cwd, rel, avisos = null) {
   return readFileSync(abs, "utf8");
 }
 
-// Escritura atómica: temporal en la misma carpeta que el destino y rename. Quien llama ya
-// pasó el destino por resolveInside (contención comprobada).
-function writeAtomic(dest, content) {
-  const tmp = join(dirname(dest), `.${basename(dest)}.tmp-${process.pid}-${Date.now()}`);
-  try {
-    writeFileSync(tmp, content);
-    renameSync(tmp, dest);
-  } catch (e) {
-    try { unlinkSync(tmp); } catch { /* el temporal no llegó a crearse */ }
-    throw e;
-  }
-}
+// Escritura atómica: temporal exclusivo en la misma carpeta que el destino y rename (ver
+// writeAtomicExclusive). Quien llama ya pasó el destino por resolveInside (contención comprobada).
+const writeAtomic = writeAtomicExclusive;
 
 function readLock(cwd) {
   const p = join(cwd, "toolkit.lock.json");

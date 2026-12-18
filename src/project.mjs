@@ -1,9 +1,10 @@
 // Qué se escribe en el proyecto. buildOps es pura (decide), applyOps hace la E/S
 // (con backup de lo que ya exista). Así el dry-run y los tests ven exactamente lo mismo.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, readdirSync,
   renameSync, symlinkSync, readlinkSync, lstatSync, appendFileSync, realpathSync, statSync,
+  unlinkSync, openSync, closeSync,
 } from "node:fs";
 import { join, dirname, basename, extname, relative, sep } from "node:path";
 
@@ -153,9 +154,27 @@ export function readLockFile(cwd) {
 }
 export function writeLockAtomic(cwd, lock) {
   const p = resolveInside(cwd, "toolkit.lock.json");
-  const tmp = `${p}.tmp-${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(lock, null, 2) + "\n");
-  renameSync(tmp, p);
+  writeAtomicExclusive(p, JSON.stringify(lock, null, 2) + "\n");
+}
+
+/**
+ * Escritura atómica: temporal EXCLUSIVO (`wx`: no sigue enlaces y falla si el nombre ya existe) con
+ * sufijo aleatorio en la carpeta del destino, y rename. Si algo falla borra solo el temporal que
+ * creó ella misma; si el nombre ya estaba ocupado no toca lo que hay (no es suyo).
+ * Quien llama ya pasó el destino por resolveInside. `rand` solo se inyecta en los tests.
+ */
+export function writeAtomicExclusive(dest, content, { rand = () => randomBytes(6).toString("hex") } = {}) {
+  const tmp = join(dirname(dest), `.${basename(dest)}.tmp-${process.pid}-${rand()}`);
+  let creado = false;
+  try {
+    const fd = openSync(tmp, "wx"); // si falla aquí no hay temporal propio que limpiar
+    creado = true;
+    try { writeFileSync(fd, content); } finally { closeSync(fd); }
+    renameSync(tmp, dest);
+  } catch (e) {
+    if (creado) { try { unlinkSync(tmp); } catch { /* ya no está */ } }
+    throw e;
+  }
 }
 
 /** Registro de una externa activada y verificada por tk (8.1): sin rutas locales ni instrucciones ejecutables. */
