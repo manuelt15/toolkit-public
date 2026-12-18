@@ -335,7 +335,7 @@ test("error al activar en una reinstalación: se restaura la copia anterior", ()
   escribirArbol(join(m.cwd, ".agents/skills/tdd"), [["SKILL.md", "del usuario\n"]]);
   mkdirSync(join(m.cwd, ".claude"));
   const antes = foto(m.cwd);
-  const fsops = { renameSync: (a, b) => { if (a.endsWith(".new")) throw Object.assign(new Error("ENOSPC simulado"), { code: "ENOSPC" }); renameSync(a, b); } };
+  const fsops = { renameSync: (a, b) => { if (a.endsWith("/tdd.lock/new")) throw Object.assign(new Error("ENOSPC simulado"), { code: "ENOSPC" }); renameSync(a, b); } };
   const r = act(m, { fsops, reinstall: true });
   assert.equal(r.status, "failed");
   assert.deepEqual(foto(m.cwd), antes);

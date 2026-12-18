@@ -2,15 +2,48 @@
 // el plan antes de ejecutar nada, el valor de --install, la ejecución con informe y el inventario.
 // No lanza procesos por su cuenta: todo pasa por runApproved (src/external.mjs), que reconstruye los
 // argumentos desde el catálogo aprobado y exige consentimiento.
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONSENTS, consentAllows, runApproved, summarizeResults, exitCodeFor, knownAgents } from "./external.mjs";
 import { SKILLS_VERSION } from "./external-stage.mjs";
-import { readLockFile, writeLockAtomic, installedLockEntry, updateExternalPending, pendingInstallLine } from "./project.mjs";
+import { readLockFile, writeLockAtomic, installedLockEntry, updateExternalPending, pendingInstallLine, resolveInside } from "./project.mjs";
 
 const AGENT_NAMES = { "claude-code": "Claude Code", codex: "Codex", "hermes-agent": "Hermes" };
-const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
+// memory/pending.md lo lee el agente: ahí solo entran un código y un mensaje PROPIO de tk, nunca texto que viene del
+// instalador, del contenido recibido o del lock (salida de error, nombres de ficheros, rutas...). El detalle sale por consola.
+const MOTIVOS = {
+  "not-approved": "sin revisión aprobada en el catálogo de esta versión de tk",
+  "node-version": "la versión de Node no basta para el instalador fijado",
+  "installer-unavailable": "el instalador fijado no está disponible",
+  "installer-version": "el instalador incluido no es la versión fijada",
+  "git-unavailable": "no se encontró git",
+  timeout: "el instalador superó el tiempo máximo",
+  process: "el instalador falló",
+  "lock-missing": "el resultado del instalador no trae lo esperado",
+  "lock-invalid": "el resultado del instalador no trae lo esperado",
+  "lock-entry": "el resultado del instalador no trae lo esperado",
+  "source-mismatch": "el origen del resultado no es el aprobado",
+  "commit-mismatch": "la revisión del resultado no es la aprobada",
+  "path-mismatch": "la ruta del resultado no es la aprobada",
+  layout: "el resultado del instalador trae contenido inesperado",
+  structure: "el contenido recibido tiene una estructura no admitida",
+  "hash-mismatch": "la huella recibida no es la aprobada",
+  "unsafe-tmp": "la carpeta temporal no es segura",
+  internal: "error inesperado preparando la skill",
+  activation: "no se pudo activar la skill",
+  persist: "no se pudo guardar el inventario del proyecto",
+  "in-progress": "Conflicto: hay una activación en curso o interrumpida (tk doctor la muestra)",
+  "unsafe-destination": "Conflicto: el destino no es una carpeta real",
+  "foreign-residue": "Conflicto: hay un residuo ajeno en .agents/.tk-tx",
+  "local-conflict": "Conflicto: ya hay una copia local distinta",
+  "global-conflict": "Conflicto: ya existe una copia global distinta; resuélvelo en la máquina (tk no la sustituye)",
+};
+/** Motivo que se guarda en pending.md: un mensaje propio según el código del resultado, y el código. */
+export function persistedReason(r) {
+  const code = typeof r?.code === "string" && Object.hasOwn(MOTIVOS, r.code) ? r.code : "desconocido";
+  return `${Object.hasOwn(MOTIVOS, code) ? MOTIVOS[code] : "no se pudo completar"} [${code}]`;
+}
 /** Comando seguro de tk para reintentar una externa (el permiso lo da quien lo escribe). */
 export const retryCommand = (step) => `tk skills add ${step.id} --install ${step.scope === "global" ? "todos" : "proyecto"}`;
 
@@ -22,6 +55,36 @@ export function parseInstall(value) {
   if (value === undefined) return { ok: true, consent: "ninguno", explicit: false, message: "" };
   if (typeof value === "string" && CONSENTS.includes(value)) return { ok: true, consent: value, explicit: true, message: "" };
   return { ok: false, consent: "ninguno", explicit: false, message: `--install: ${CONSENTS.join(" | ")} (recibido ${JSON.stringify(value)})` };
+}
+
+const isLinkTo = (p, target) => { try { return lstatSync(p).isSymbolicLink() && readlinkSync(p) === target; } catch { return false; } };
+const lstatOrNull = (p) => { try { return lstatSync(p); } catch { return null; } };
+
+/**
+ * Qué agentes verán DE VERDAD la copia de una externa, para enseñarlo antes del consentimiento. La carpeta canónica
+ * (.agents/skills) la lee Codex; Claude Code la ve por el enlace compartido `.claude/skills -> ../.agents/skills`
+ * (el que crea `tk new` siempre, y el que activa crea si no existe) aunque use su plugin; Hermes, por su enlace.
+ * @param {any} step  paso `run` del plan (scope, id, agents = agentes a los que tk enlaza)
+ * @param {{ cwd?: string, home?: string, newProject?: boolean }} [ctx]  newProject: `tk new` va a crear .claude/skills
+ * @returns {Array<{ agent: string, via: string }>}
+ */
+export function visibleAgents(step, { cwd = undefined, home = undefined, newProject = false } = {}) {
+  const targets = step.agents ?? [];
+  const global = step.scope === "global";
+  const base = global ? home : cwd;
+  const pre = global ? "~/" : "";
+  const out = [];
+  const comparte = `${pre}.claude/skills, enlace compartido con ${pre}.agents/skills`;
+  const claudeEsDestino = targets.includes("claude-code");
+  const nota = claudeEsDestino || global ? "" : ": también la verá aunque uses su plugin";
+  const claudeDir = base ? join(base, ".claude/skills") : null;
+  const compartido = claudeDir ? isLinkTo(claudeDir, "../.agents/skills") : false;
+  if (compartido || (!global && newProject)) out.push({ agent: "claude-code", via: `${comparte}${nota}` });
+  else if (claudeEsDestino && global) out.push({ agent: "claude-code", via: `~/.claude/skills/${step.id}` });
+  else if (claudeEsDestino && !global && claudeDir && !lstatOrNull(claudeDir)) out.push({ agent: "claude-code", via: comparte });
+  out.push({ agent: "codex", via: `${pre}.agents/skills` });
+  if (targets.includes("hermes-agent")) out.push({ agent: "hermes-agent", via: `${pre}.hermes/skills/${step.id}` });
+  return out;
 }
 
 /** Una línea para decir con qué permiso se actúa: sale siempre, también cuando es "ninguno". */
@@ -53,10 +116,10 @@ export function consentChoices(steps) {
  * El plan: lo que tk va a ejecutar (o no) con origen, revisión, huella, destino y comando exacto.
  * Los avisos del catálogo salen antes del comando. Solo texto: no escribe ni ejecuta nada.
  * @param {any[]} steps  resultado de externalSteps
- * @param {{ consent?: string }} [o]  con `consent`, cada skill dice si ese valor la autoriza
+ * @param {{ consent?: string, visibility?: { cwd?: string, home?: string, newProject?: boolean } }} [o]  con `consent`, cada skill dice si ese valor la autoriza; con `visibility`, quién verá cada copia
  * @returns {string[]}
  */
-export function formatPlan(steps, { consent } = {}) {
+export function formatPlan(steps, { consent, visibility } = {}) {
   const lines = [];
   const auto = steps.filter((s) => s.kind === "run" && s.pinned);
   const sinFijar = steps.filter((s) => s.kind === "run" && !s.pinned);
@@ -77,6 +140,7 @@ export function formatPlan(steps, { consent } = {}) {
       lines.push(`    Destino: ${s.scope === "global" ? "~/.agents/skills/" : ".agents/skills/"}${s.id}`);
       if (s.scope === "global") lines.push("    Esta instalación quedará en tu máquina y podrán verla otros proyectos.");
       lines.push(`    Agentes: ${s.agents.map((a) => AGENT_NAMES[a] ?? a).join(", ") || "ninguno detectado (queda solo la copia canónica)"}`);
+      lines.push(`    Los verán: ${visibleAgents(s, visibility).map((v) => `${AGENT_NAMES[v.agent] ?? v.agent} (${v.via})`).join(", ")}`);
       if (s.aviso) lines.push(`  ! aviso de ${s.id}: ${s.aviso}`);
       if (consent !== undefined) lines.push(`    Autorización: ${consentAllows(consent, s) ? `sí, con --install ${consent}` : `no (--install ${consent}); no se ejecutará`}`);
       lines.push("    Ejecutará en una carpeta temporal:");
@@ -136,19 +200,49 @@ export const upsertSkill = (lock, entry) => {
 };
 const upsert = upsertSkill;
 
+// Texto de ficheros del proyecto antes de tocarlos (solo ficheros regulares dentro del proyecto) y su restauración.
+function snapshotFiles(cwd, rels) {
+  return rels.map((rel) => {
+    try {
+      const p = resolveInside(cwd, rel);
+      return { rel, text: lstatSync(p).isFile() ? readFileSync(p, "utf8") : null };
+    } catch { return { rel, text: null }; }
+  });
+}
+function restoreFiles(cwd, snap) {
+  for (const { rel, text } of snap) {
+    if (text === null) continue;
+    try {
+      const p = resolveInside(cwd, rel);
+      if (readFileSync(p, "utf8") !== text) writeFileSync(p, text);
+    } catch { /* no se pudo tocar (enlace, ruta de fuera): lo que no se escribió no hay que devolverlo */ }
+  }
+}
+
 /**
  * Ejecuta lo autorizado, informa de cada paso y deja el inventario (toolkit.lock.json y pending.md) con el
  * resultado final. El plan ya se ha enseñado antes (formatPlan); aquí solo se ejecuta y se resume.
  * @returns {{ results: any[], summary: any, code: number }}
  */
-export function installExternals({ steps, catalog, cwd, home, consent = "ninguno", dryRun = false, reinstall = false, runner = undefined, log = /** @type {(l: string) => void} */ (() => {}), now = undefined }) {
+export function installExternals({ steps, catalog, cwd, home, consent = "ninguno", dryRun = false, reinstall = false, runner = undefined, log = /** @type {(l: string) => void} */ (() => {}), now = undefined, refreshAgents = undefined }) {
   const installer = `skills@${SKILLS_VERSION}`;
   const hasLock = existsSync(join(cwd, "toolkit.lock.json"));
-  // Se llama con la skill ya activada y verificada: si no se puede guardar, runApproved la revierte
+  // Se llama con la skill ya activada y verificada, ANTES de confirmarla: el inventario (lock, pending.md y el bloque
+  // de AGENTS.md) forma parte de la confirmación. Si cualquier paso falla se devuelve lo que se tocó a su estado
+  // anterior y se relanza: runApproved revierte entonces la skill, sin dejarla activa con un inventario a medias.
   const persist = (result) => {
-    const lock = readLockFile(cwd);
-    upsert(lock, installedLockEntry(catalog.skills[result.id], result, installer));
-    writeLockAtomic(cwd, lock);
+    const snap = snapshotFiles(cwd, ["toolkit.lock.json", "memory/pending.md"]);
+    try {
+      const lock = readLockFile(cwd);
+      upsert(lock, installedLockEntry(catalog.skills[result.id], result, installer));
+      writeLockAtomic(cwd, lock);
+      updateExternalPending(cwd, { drop: [result.id] });
+      const warn = refreshAgents?.(lock); // el último: si falla, no ha escrito nada
+      if (warn) log(`! ${warn}`);
+    } catch (e) {
+      restoreFiles(cwd, snap);
+      throw e;
+    }
   };
   const results = runApproved(steps, { catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, persist: dryRun ? undefined : persist });
 
@@ -179,8 +273,8 @@ export function installExternals({ steps, catalog, cwd, home, consent = "ninguno
       if (prev?.estado === "instalada") return; // una reinstalación que no se hizo deja el registro anterior intacto
       if (!prev) { upsert(lock, pendienteEntry(cat)); changed = true; }
       if (r.status === "skipped") add.push(pendingInstallLine(step.id, step.pinned ? retryCommand(step) : step.text, step.pinned));
-      else if (r.status === "failed") add.push(`- Reintentar la skill \`${step.id}\`: ${oneLine(r.reason)} (\`${retryCommand(step)}\`)`);
-      else add.push(`- Revisar la skill \`${step.id}\`: ${oneLine(r.reason)}`);
+      else if (r.status === "failed") add.push(`- Reintentar la skill \`${step.id}\`: ${persistedReason(r)} (\`${retryCommand(step)}\`)`);
+      else add.push(`- Revisar la skill \`${step.id}\`: ${persistedReason(r)}`);
     });
     if (changed) writeLockAtomic(cwd, lock);
     updateExternalPending(cwd, { drop, add });

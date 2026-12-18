@@ -79,7 +79,7 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
 
   // Lo primero que ve el usuario, antes de escribir o ejecutar nada: qué se va a instalar y con qué comando
   if (!planShown) {
-    const plan = formatPlan(steps, { consent });
+    const plan = formatPlan(steps, { consent, visibility: { cwd, home, newProject: true } }); // tk new crea siempre .claude/skills
     const sinAgentes = noAgentsNote(catalog, config.skills, config.agents);
     if (sinAgentes) plan.push(sinAgentes);
     if (plan.length) log(plan.join("\n"));
@@ -133,7 +133,7 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
   log(`  ${dryRun ? "·" : "+"} git: ${config.identity ? `identidad ${config.identity.label} (${config.identityReason})` : "sin fijar identidad (queda en pending.md)"}`);
 
   // 3. Externas: solo lo aprobado en el catálogo y autorizado con --install; un resultado por paso
-  const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now });
+  const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, refreshAgents: (lock) => refreshAgentsPublic(cwd, lock, catalog, version) });
   if (!dryRun) { const warn = refreshAgentsPublic(cwd, readLockFile(cwd), catalog, version); if (warn) log(`  ! ${warn}`); }
   return { steps, manual: config.manual, results: out.results, code: out.code };
 }

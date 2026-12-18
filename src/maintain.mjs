@@ -6,6 +6,7 @@ import { agentsMd, hashDir, resolveInside, hookCommand, writeLockAtomic, updateE
 import { externalSteps, knownAgents, consentAllows } from "./external.mjs";
 import { isValidFingerprint, isFullSha, hashExternalDirV1, validateExternalEntry } from "./external-integrity.mjs";
 import { findIncompleteTransactions } from "./external-activate.mjs";
+import { sanitizeOutput } from "./external-stage.mjs";
 import { formatPlan, installExternals, pendienteEntry, retryCommand, noAgentsNote } from "./external-cli.mjs";
 import { hasUsableCopy } from "./detect.mjs";
 
@@ -104,12 +105,12 @@ export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, h
   if (s.origen === "externa") {
     const steps = externalSteps(catalog, [{ id }], lock.agentes ?? []);
     // El plan (avisos, origen, revisión y comando exacto) sale antes de cualquier ejecución
-    const plan = formatPlan(steps, { consent });
+    const plan = formatPlan(steps, { consent, visibility: { cwd, home } });
     const sinAgentes = noAgentsNote(catalog, [{ id }], lock.agentes ?? []);
     if (sinAgentes) plan.push(sinAgentes);
     if (plan.length) log(plan.join("\n"));
     if (reinstall) log(`↻ --reinstall: si la copia de ${id} difiere de la aprobada, se reemplaza y la anterior se conserva en .agents/.tk-backup/; una global distinta nunca se sobrescribe.`);
-    const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now });
+    const out = installExternals({ steps, catalog, cwd, home, consent, dryRun, reinstall, runner, log, now, refreshAgents: (lock) => refreshAgentsPublic(cwd, lock, catalog, version) });
     if (dryRun) return { changed: false, results: out.results, code: out.code };
     const fresh = readLock(cwd);
     let entry = fresh.skills.find((x) => x.id === id);
@@ -191,6 +192,13 @@ function removeLocalExternal(cwd, id, prev, cat, consent, log) {
     log(`✗ ${id}: ${rel} no coincide con lo que instaló tk (modificada, incompleta o sustituida). No se borra tu contenido ni se retira del lock; revísala o bórrala tú.`);
     return { remove: false, conflict: true };
   }
+  // El lock viaja con el repo: que diga «gestor tk» y la huella de la carpeta no prueba de quién es. Solo se borra lo que
+  // es exactamente el contenido aprobado que publica este tk en su catálogo (reinstalable, sin nada del usuario dentro).
+  const pin = approvedPin(cat);
+  if (!pin || actual !== pin.integridad) {
+    log(`! ${id}: tk no puede acreditar que ${rel} sea el contenido aprobado de su catálogo (el lock lo anota, pero el lock viaja con el repo). No la borra: solo la retira del lock y de AGENTS.md. Si quieres quitar la carpeta, hazlo tú a mano.`);
+    return { remove: true };
+  }
   if (!consentAllows(consent, { scope: "proyecto", nivel: cat.nivel })) {
     log(`· ${id}: copia de tk intacta en ${rel}. No se borra sin tu permiso: tk skills remove ${id} --install proyecto`);
     return { remove: false, conflict: false };
@@ -208,9 +216,24 @@ export const doctorExit = (r, { strict = false } = {}) => (r.errors.length || (s
 // ── tk doctor ───────────────────────────────────────────────────────────────
 
 // Huella completa de una carpeta (siguiendo el enlace de la raíz, que es como llegan las copias de máquina de los
-// agentes); null si no se puede calcular (árbol no admitido, carpeta rota).
+// agentes); null si no se puede calcular (árbol no admitido, carpeta rota). Solo para copias GLOBALES.
 function fullHashOf(dir) {
   try { return hashExternalDirV1(realpathSync(dir)); } catch { return null; }
+}
+
+// La copia de proyecto de una externa que el lock da por instalada: ¿es, sin enlaces de por medio, exactamente el
+// contenido que aprueba el catálogo de este tk (revisión e integridad)? El lock viaja con el repo: lo que anota no basta.
+function isApprovedLocalCopy(cwd, s, cat) {
+  const pin = approvedPin(cat);
+  if (!pin || s.revision !== pin.revision || s.hash !== pin.integridad) return false;
+  const rel = join(".agents/skills", s.id);
+  try { resolveInside(cwd, rel); } catch { return false; }
+  let cur = cwd;
+  for (const part of rel.split("/")) { // cada componente, una carpeta real: ni enlace ni fichero
+    cur = join(cur, part);
+    try { const st = lstatSync(cur); if (st.isSymbolicLink() || !st.isDirectory()) return false; } catch { return false; }
+  }
+  try { return hashExternalDirV1(cur) === pin.integridad; } catch { return false; }
 }
 
 // Una externa de proyecto que el lock da por instalada y cuya carpeta existe. Solo una huella completa se comprueba.
@@ -219,7 +242,7 @@ function checkExternalCopy(res, s, cat, dir, full) {
   const rel = `.agents/skills/${s.id}`;
   let disk;
   try { disk = hashExternalDirV1(dir); } catch (e) {
-    res.errors.push(`Skill ${s.id}: ${rel} no es una copia válida (${e.message}); la integridad no se puede comprobar`);
+    res.errors.push(`Skill ${s.id}: ${rel} no es una copia válida (${sanitizeOutput(e.message, 300)}); la integridad no se puede comprobar`);
     return;
   }
   if (disk !== s.hash) {
@@ -240,6 +263,27 @@ function checkExternalCopy(res, s, cat, dir, full) {
   } else {
     res.warnings.push(`Skill ${s.id}: revisión no reconocida (el lock anota ${isFullSha(s.revision) ? s.revision.slice(0, 7) : "ninguna"} y el catálogo aprueba ${pin.revision.slice(0, 7)})`);
   }
+}
+
+// Una skill anotada como global (con copia global utilizable) que ADEMÁS tiene copia local: los agentes ven las dos, así
+// que la local también se comprueba (propia: contra lo que reparte tk; externa: contra el contenido aprobado).
+function checkLocalBesideGlobal(res, cwd, root, s, cat) {
+  const rel = `.agents/skills/${s.id}`;
+  const dir = join(cwd, rel);
+  let st;
+  try { st = lstatSync(dir); } catch { return; }
+  const aviso = (motivo) => res.warnings.push(`Skill ${s.id}: además de la copia global hay una copia local en ${rel} (el agente ve las dos) y ${motivo}`);
+  if (st.isSymbolicLink() || !st.isDirectory()) return aviso("no es una carpeta real; tk no la comprueba");
+  if (cat.origen === "propia") {
+    if (hashDir(dir) === hashDir(join(root, "assets/skills", s.id))) res.ok.push(`${s.id}: la copia local coincide con la que reparte tk`);
+    else aviso("no es la que reparte tk (editada a mano o de otra versión); doctor no la pisa");
+    return;
+  }
+  const pin = approvedPin(cat);
+  let disco = null;
+  try { disco = hashExternalDirV1(dir); } catch { /* árbol no admitido: no coincide */ }
+  if (pin && disco === pin.integridad) res.ok.push(`${s.id}: la copia local coincide con el contenido aprobado (tk no afirma quién ni cuándo la instaló)`);
+  else aviso(`no es el contenido aprobado del catálogo${pin ? "" : " (esta versión de tk no tiene una revisión aprobada para ella)"}`);
 }
 
 // Copias globales de una externa: coincidencia con lo aprobado, conflicto entre copias y huellas no verificables.
@@ -308,13 +352,15 @@ function sustituirArranque(command, reemplazo) {
   return [...parts.slice(0, from), block, ...parts.slice(to + 1)].join("");
 }
 
+const soloArranque = (command) => { const whole = command.trim(); return TK_START.test(whole) || TK_WRAPPED.test(whole); };
+
 /**
  * Deja el comando sin arrancar tk, conservando lo que hubiera alrededor (`cd`, `&& ./notify.sh`).
- * Devuelve null si el comando era solo el arranque: ahí no hay nada que conservar y se descarta.
+ * Devuelve null si no se puede aislar la llamada (no hay una única invocación reconocible); quien llama distingue
+ * ese caso de «el comando era solo el arranque» con soloArranque: ahí no hay nada que conservar y se descarta.
  */
 export function neutralizarTk(command) {
-  const whole = command.trim();
-  if (TK_START.test(whole) || TK_WRAPPED.test(whole)) return null;
+  if (soloArranque(command)) return null;
   return sustituirArranque(command, "true");
 }
 
@@ -351,9 +397,13 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   // anota como global; solo vale si esa copia global existe de verdad en esta máquina.
   // Lo declarado se restaura antes de escribir el lock: doctor no reescribe el ámbito de nadie.
   const declarado = new Map();
+  const globalAceptada = []; // anotadas como global con copia global utilizable aunque el catálogo las tenga de proyecto
   for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {
     const cat = catalog.skills[s.id].scope;
-    if (s.scope === cat || (s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) continue;
+    if (s.scope === cat || (s.scope === "global" && cat === "proyecto" && hasUsableCopy(globalSkills?.[s.id]))) {
+      if (s.scope !== cat) globalAceptada.push(s);
+      continue;
+    }
     res.warnings.push(`Skill ${s.id}: el lock la anota como ${JSON.stringify(String(s.scope))} y el catálogo la tiene de ${cat}; se comprueba como de ${cat}`);
     declarado.set(s, s.scope);
     s.scope = cat;
@@ -396,6 +446,10 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
       res.warnings.push(`Skill ${s.id} pendiente de instalar${step ? (step.pinned ? `: tk la instala con tu permiso: ${retryCommand(step)}` : ` a mano: ${step.text}`) : " a mano"}`);
     }
   }
+
+  // Con una copia global utilizable el lock puede anotar la skill como global, pero el agente ve TAMBIÉN la copia local
+  // si existe: se revisan las dos.
+  for (const s of globalAceptada) checkLocalBesideGlobal(res, cwd, root, s, catalog.skills[s.id]);
 
   // Globales: viven fuera del repo y las instala otra herramienta, así que el lock solo puede
   // dar fe de lo que había en la máquina. Se avisa si ya no están o si no anotan de dónde salieron.
@@ -487,6 +541,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         const json = JSON.parse(text);
         let quitados = 0;
         let neutralizados = 0;
+        let sinAislar = 0;
         const vistos = new Map(); // matcher: si ya se quedó con un arranque
         for (const e of json.hooks.SessionStart ?? []) {
           const clave = e.matcher ?? "";
@@ -497,8 +552,10 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
             if (estado.arranque) {
               // No se descarta la entrada entera: si lleva algo más (`cd`, `&& ./notify.sh`),
               // se neutraliza solo la llamada a tk y el resto del comando sigue vivo.
+              if (soloArranque(h.command)) { quitados++; return false; }
               const resto = neutralizarTk(h.command);
-              if (resto === null) { quitados++; return false; }
+              // Si la llamada no se puede aislar, la entrada se conserva tal cual (puede llevar otras cosas): se avisa
+              if (resto === null) { sinAislar++; return true; }
               h.command = resto;
               neutralizados++;
               return true;
@@ -511,6 +568,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
         writeFileSync(settings, JSON.stringify(json, null, 2) + "\n");
         const extra = neutralizados ? `, ${neutralizados} arranque(s) neutralizado(s) sin tocar el resto del comando` : "";
         res.fixed.push(`.claude/settings.json: un arranque de tk por matcher; ${quitados} copia(s) repetida(s) fuera${extra}, por ruta fija`);
+        if (sinAislar) res.warnings.push(`.claude/settings.json: no se puede aislar la llamada a tk en ${sinAislar} hook(s) repetido(s); se conservan tal cual, revísalo a mano`);
       }
       else res.warnings.push(`.claude/settings.json repite el arranque de tk ${repetido.length} veces en el matcher ${JSON.stringify(repetido[0].matcher)}; deja uno${hook ? `, por ${tkBin}` : ""}`);
     }
@@ -540,8 +598,9 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   }
   if (agentes.includes("hermes-agent")) {
     const hermesTargets = lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "proyecto" && (catalog.skills[x.id].origen === "propia"
-      // una externa solo se enlaza si su copia canónica está verificada: --fix no legitima contenido de terceros
-      || (x.estado === "instalada" && isValidFingerprint(x.hash) && fullHashOf(join(cwd, ".agents/skills", x.id)) === x.hash)));
+      // una externa solo se enlaza si su copia canónica ES el contenido aprobado del catálogo (no lo que el lock del repo
+      // dice de ella): --fix no legitima contenido de terceros ni sigue enlaces para dar por buena una copia
+      || (x.estado === "instalada" && isApprovedLocalCopy(cwd, x, catalog.skills[x.id]))));
     for (const s of hermesTargets) {
       const link = insideOr(res, cwd, join(".hermes/skills", s.id)), target = `../../.agents/skills/${s.id}`;
       if (!link) continue;
@@ -555,7 +614,7 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   for (const [donde, base] of [["proyecto", cwd], ["máquina", home]]) {
     if (!base) continue;
     for (const t of findIncompleteTransactions(base)) {
-      res.errors.push(`Activación interrumpida de ${t.id} (${donde}): ${t.lock}${t.journal?.phase ? `, fase ${t.journal.phase}` : ""}${t.backup ? `; la copia anterior está en ${t.backup}` : ""}. tk no certifica esa skill: revisa su carpeta y borra ${t.lock} cuando lo hayas resuelto`);
+      res.errors.push(`Activación interrumpida de ${t.id} (${donde}): ${t.lock}${t.problem ? ` (${t.problem})` : ""}${t.journal?.phase ? `, fase ${sanitizeOutput(t.journal.phase, 200)}` : ""}${t.backup ? `; la copia anterior está en ${t.backup}` : ""}. tk no certifica esa skill: revisa su carpeta y borra ${t.lock} cuando lo hayas resuelto`);
     }
   }
   if (!hasTk) res.warnings.push("`tk` no está en el PATH: los hooks no darán el brief (instálalo globalmente)");

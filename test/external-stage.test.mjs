@@ -71,11 +71,13 @@ test("buildAddArgv: el vector exacto de la especificación, sin -g, --all ni --b
 
 // ── el entorno ───────────────────────────────────────────────────────────────
 
-test("buildEnv: se construye desde cero con exactamente las variables de la especificación", () => {
+test("buildEnv: se construye desde cero con exactamente las variables de la especificación (más las que fijan el transporte HTTPS sin credenciales)", () => {
   const root = "/tmp/tk-ext-x";
-  const env = buildEnv(root, { exists: () => true });
+  const env = buildEnv(root);
   assert.deepEqual(Object.keys(env).sort(), [
-    "DISABLE_TELEMETRY", "DO_NOT_TRACK", "GIT_ALLOW_PROTOCOL", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT",
+    "DISABLE_TELEMETRY", "DO_NOT_TRACK", "GIT_ALLOW_PROTOCOL", "GIT_ASKPASS", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_KEY_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_KEY_3", "GIT_CONFIG_NOSYSTEM",
+    "GIT_CONFIG_VALUE_0", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_VALUE_2", "GIT_CONFIG_VALUE_3", "GIT_SSH_COMMAND", "GIT_TERMINAL_PROMPT",
     "HOME", "PATH", "SKILLS_NO_CONFIG", "TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
   ]);
   assert.equal(env.HOME, `${root}/home`);
@@ -89,16 +91,12 @@ test("buildEnv: se construye desde cero con exactamente las variables de la espe
   assert.equal(env.GIT_ALLOW_PROTOCOL, "https");
 });
 
-test("buildEnv: PATH solo con directorios absolutos del sistema, nunca el del proceso ni node_modules/.bin", () => {
+test("buildEnv: PATH es solo la carpeta bin del temporal (un enlace a git): nunca el PATH del proceso, ni node_modules/.bin, ni los directorios del sistema", () => {
   const antes = process.env.PATH;
   process.env.PATH = `/tmp/malo/node_modules/.bin:${ROOT}/node_modules/.bin:.:/usr/bin`;
   try {
-    const dirs = buildEnv("/tmp/x", { exists: () => true }).PATH.split(":");
-    assert.ok(dirs.length >= 2);
-    assert.ok(dirs.every((d) => d.startsWith("/")), dirs.join(":"));
-    assert.ok(dirs.every((d) => ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin"].includes(d)), dirs.join(":"));
-    assert.ok(!dirs.some((d) => /node_modules|malo/.test(d)));
-    assert.deepEqual(buildEnv("/tmp/x", { exists: (d) => d !== "/opt/homebrew/bin" && d !== "/usr/local/bin" }).PATH.split(":"), ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+    assert.equal(buildEnv("/tmp/x").PATH, "/tmp/x/bin");
+    for (const d of ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin"]) assert.ok(!buildEnv("/tmp/x").PATH.split(":").includes(d), d);
   } finally { process.env.PATH = antes; }
 });
 

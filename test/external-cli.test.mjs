@@ -242,7 +242,7 @@ for (const [consent, instaladas] of Object.entries(MODOS)) {
         if (c.scope === "proyecto") assert.match(leer(join(cwd, "AGENTS.md")), new RegExp(`\`${id}\`: .*pendiente de instalar`));
       }
     }
-    if (instaladas.length) assert.match(log, /→ Ejecutando: .* add mattpocock\/skills@5a66678|→ Ejecutando: /);
+    assert.equal((log.match(/→ Ejecutando: .* add [\w.-]+\/[\w.-]+@[0-9a-f]{40} /g) ?? []).length, instaladas.length, "una línea de ejecución por cada skill autorizada, con el commit aprobado completo");
     assert.match(log, new RegExp(`Instaladas y verificadas: ${instaladas.length}\\n`));
     assert.match(log, new RegExp(`Pendientes por consentimiento: ${BASE.length - instaladas.length}\\n`));
     assert.match(log, /Sin fijar en el catálogo \(instalación manual\): 4\n/);
@@ -636,7 +636,7 @@ test("doctor: la revisión del lock coincide con el pin pero la huella contradic
 test("doctor: una activación interrumpida es un error con su diagnóstico, no una skill certificada", () => {
   const { cat, cwd, home } = proyectoVerde();
   mkdirSync(join(cwd, ".agents/.tk-tx/tdd.lock"), { recursive: true });
-  writeFileSync(join(cwd, ".agents/.tk-tx/tdd.journal.json"), JSON.stringify({ id: "tdd", phase: "swapping", backup: ".agents/.tk-backup/tdd-x" }));
+  writeFileSync(join(cwd, ".agents/.tk-tx/tdd.lock/journal.json"), JSON.stringify({ id: "tdd", phase: "swapping", backup: ".agents/.tk-backup/tdd-x" }));
   const r = doctor(cwd, mantener(cat, home));
   assert.ok(r.errors.some((e) => /Activación interrumpida de tdd \(proyecto\): \.agents\/\.tk-tx\/tdd\.lock, fase swapping; la copia anterior está en \.agents\/\.tk-backup\/tdd-x\. tk no certifica/.test(e)), r.errors.join("\n"));
   assert.equal(doctorExit(r), 1);
