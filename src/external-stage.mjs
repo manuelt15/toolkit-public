@@ -9,7 +9,7 @@
 // que no recibe tokens ni configuración tuyos. No se anuncia aislamiento absoluto.
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, chmodSync, rmSync, readdirSync, lstatSync, readFileSync, existsSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, chmodSync, rmSync, readdirSync, lstatSync, readFileSync, existsSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, relative, isAbsolute } from "node:path";
 import { inventoryExternalDirV1, validateExternalEntry, ExternalIntegrityError, isCanonicalId, isGithubRepo, isFullSha, isSafeSkillPath } from "./external-integrity.mjs";
@@ -67,8 +67,33 @@ export const buildAddArgv = ({ execPath = process.execPath, cli, repo, revision,
 ];
 
 // ── el entorno: desde cero, nunca { ...process.env } ─────────────────────────
+//
+// Transporte: solo HTTPS y sin credenciales. skills 1.11.0 (dist/_chunks/git.mjs) reemplaza el entorno git y, ante un
+// fallo de autenticación en una URL https de GitHub, reintenta con `gh repo clone` (l.548-590, el `gh` del PATH) y
+// luego por SSH (l.754-767, con GIT_SSH_COMMAND de su propio entorno o `ssh -o BatchMode=yes`); además fuerza
+// GIT_ALLOW_PROTOCOL con ssh (l.173), así que ese filtro no sirve. Lo que sí funciona con ese código:
+//  · PATH propio con un único enlace a `git`: `gh` y `ssh` no existen para él (ENOENT → el reintento se salta);
+//  · GIT_SSH_COMMAND=false (builtin del shell): si llegase a intentarse SSH, falla sin usar ninguna identidad;
+//  · GIT_CONFIG_COUNT/KEY/VALUE (los copia su gitEnvForOtherRepo): reescriben cualquier URL SSH de GitHub a https y
+//    vacían credential.helper;
+//  · sin SSH_AUTH_SOCK, GH_TOKEN, GITHUB_TOKEN ni HOME real (el entorno se construye desde cero).
+const GIT_CONFIG = [
+  ["credential.helper", ""],
+  ["url.https://github.com/.insteadOf", "git@github.com:"],
+  ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+  ["core.sshCommand", "false"],
+];
 
-export function buildEnv(root, { exists = existsSync } = {}) {
+/** Primer `git` ejecutable en los directorios del sistema (nunca el PATH del proceso ni del proyecto), o null. */
+export function findGit({ systemPath = SYSTEM_PATH, exists = existsSync } = {}) {
+  for (const d of systemPath) {
+    const p = join(d, "git");
+    if (exists(d) && exists(p)) return p;
+  }
+  return null;
+}
+
+export function buildEnv(root) {
   return {
     HOME: join(root, "home"),
     TMPDIR: join(root, "tmp"),
@@ -81,7 +106,11 @@ export function buildEnv(root, { exists = existsSync } = {}) {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
     GIT_ALLOW_PROTOCOL: "https",
-    PATH: SYSTEM_PATH.filter((d) => exists(d)).join(":"),
+    GIT_SSH_COMMAND: "false",
+    GIT_ASKPASS: "false",
+    GIT_CONFIG_COUNT: String(GIT_CONFIG.length),
+    ...Object.fromEntries(GIT_CONFIG.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]])),
+    PATH: join(root, "bin"),
   };
 }
 
@@ -174,11 +203,11 @@ const isInside = (parent, child) => { const r = relative(parent, child); return 
  * (vía stageExternal) y el script de fijación (scripts/pin-external.mjs), que así calcula la huella con
  * exactamente el mismo instalador y el mismo entorno. NO activa nada.
  * @param {any} entry  { id, repo, revision, ruta }
- * @param {{ runner?: any, tmpBase?: string, cwd?: string | null, resolve?: any, nodeVersion?: string, execPath?: string, timeoutMs?: number, exists?: any }} [opts]
+ * @param {{ runner?: any, tmpBase?: string, cwd?: string | null, resolve?: any, nodeVersion?: string, execPath?: string, timeoutMs?: number, exists?: any, systemPath?: string[] }} [opts]
  * @returns {any} { ok: true, root, skillDir, hash, inventory, cleanup } | { ok: false, code, reason }
  *   Si falla, la carpeta temporal ya se ha borrado. Si va bien, quien llama debe llamar a cleanup().
  */
-export function prepareExternal(entry, { runner = defaultRunner, tmpBase = tmpdir(), cwd = null, resolve, nodeVersion, execPath = process.execPath, timeoutMs = TIMEOUT_MS, exists } = {}) {
+export function prepareExternal(entry, { runner = defaultRunner, tmpBase = tmpdir(), cwd = null, resolve, nodeVersion, execPath = process.execPath, timeoutMs = TIMEOUT_MS, exists, systemPath } = {}) {
   const fail = (code, reason) => ({ ok: false, code, reason });
   if (!isCanonicalId(entry?.id) || !isGithubRepo(entry?.repo) || !isFullSha(entry?.revision) || !isSafeSkillPath(entry?.ruta)) {
     return fail("not-approved", `${entry?.id}: id, repo, revisión (SHA completo) o ruta no válidos; no se ejecuta`);
@@ -188,6 +217,8 @@ export function prepareExternal(entry, { runner = defaultRunner, tmpBase = tmpdi
     if (e instanceof StageError) return fail(e.code, e.message);
     throw e;
   }
+  const git = findGit({ ...(systemPath ? { systemPath } : {}), ...(exists ? { exists } : {}) });
+  if (!git) return fail("git-unavailable", `No se encuentra git en ${(systemPath ?? SYSTEM_PATH).join(", ")}: sin git no se puede descargar la revisión aprobada. No se usa ningún otro.`);
 
   let root = null;
   const cleanup = () => { if (root) { try { rmSync(root, { recursive: true, force: true }); } catch { /* ya no está */ } root = null; } };
@@ -195,11 +226,12 @@ export function prepareExternal(entry, { runner = defaultRunner, tmpBase = tmpdi
     if (cwd && isInside(realpathSync(cwd), realpathSync(tmpBase))) return fail("unsafe-tmp", "La carpeta temporal no puede estar dentro del proyecto");
     root = mkdtempSync(join(tmpBase, "tk-ext-"));
     chmodSync(root, 0o700);
-    for (const d of ["work", "home", "tmp", "config", "cache"]) { mkdirSync(join(root, d), { mode: 0o700 }); chmodSync(join(root, d), 0o700); }
+    for (const d of ["work", "home", "tmp", "config", "cache", "bin"]) { mkdirSync(join(root, d), { mode: 0o700 }); chmodSync(join(root, d), 0o700); }
+    symlinkSync(git, join(root, "bin", "git")); // lo único que hay en su PATH: sin gh ni ssh (ver buildEnv)
     const work = join(root, "work");
 
     const argv = buildAddArgv({ execPath, cli, repo: entry.repo, revision: entry.revision, id: entry.id });
-    const r = runner({ argv, cwd: work, env: buildEnv(root, exists ? { exists } : {}), timeoutMs, maxBuffer: MAX_OUTPUT });
+    const r = runner({ argv, cwd: work, env: buildEnv(root), timeoutMs, maxBuffer: MAX_OUTPUT });
 
     if (r?.timedOut) throw new StageError("timeout", `El instalador superó el tiempo máximo (${Math.round(timeoutMs / 1000)} s) y se detuvo`);
     if (r?.error?.code === "ENOENT") throw new StageError("installer-unavailable", "Instalador no disponible: no se pudo lanzar el proceso");

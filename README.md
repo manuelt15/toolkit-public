@@ -87,8 +87,10 @@ tk puede instalar por ti las skills de otras personas, de forma segura y a la vi
    con 2 antes de hacer nada.
 3. **Las instala en una carpeta temporal** con el instalador `skills@1.11.0` que viaja
    fijado dentro de tk (nunca el que haya en tu `PATH`), con un entorno propio y sin tus
-   credenciales. Es una barrera, no un aislamiento del sistema: ese instalador sigue siendo
-   código que corre con tu usuario.
+   credenciales: el transporte es solo HTTPS, sin `gh` ni SSH (su `PATH` solo tiene `git` y
+   las URL SSH de GitHub se reescriben a https), aunque tengas identidades en la máquina. Es
+   una barrera, no un aislamiento del sistema: ese instalador sigue siendo código que corre
+   con tu usuario.
 4. **Verifica antes de activar**: origen, commit y contenido (huella SHA-256 completa) tienen
    que coincidir con el catálogo aprobado que viaja en el paquete. Si algo no cuadra, se
    descarta y no queda nada. Solo entonces se copia a `.agents/skills/<id>` (proyecto) o a

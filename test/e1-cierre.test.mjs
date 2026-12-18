@@ -3,11 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, readdirSync, symlinkSync, statSync, rmSync,
+  mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, readdirSync, symlinkSync, statSync, rmSync, chmodSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activateExternal, findIncompleteTransactions } from "../src/external-activate.mjs";
+import { stageExternal } from "../src/external-stage.mjs";
 import { configFromFlags, execute } from "../src/new.mjs";
 import { addSkill, removeSkill, doctor } from "../src/maintain.mjs";
 import { detectGlobalSkills } from "../src/detect.mjs";
@@ -385,4 +387,88 @@ test("R1: un duplicado que es solo el arranque de tk sí se descarta, y uno con 
   const cmds = JSON.parse(leer(join(cwd, ".claude/settings.json"))).hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command));
   assert.equal(cmds.length, 2, cmds.join(" | "));
   assert.match(cmds[1], /cd \/x && .*true.* && \.\/notify\.sh/);
+});
+
+// ── S3: el transporte efectivo del instalador es solo HTTPS sin credenciales (ni gh ni SSH) ────────────────
+// skills 1.11.0 (node_modules/skills/dist/_chunks/git.mjs): ante un fallo de autenticación en una URL https de GitHub
+// reintenta con `gh repo clone` (tryGhClone, l.548-590, usa `gh` del PATH) y luego por SSH (l.754-767, GIT_SSH_COMMAND
+// de su entorno o `ssh -o BatchMode=yes`). Y fuerza GIT_ALLOW_PROTOCOL con ssh (l.173), así que ese filtro no vale.
+
+/** "Sistema" de mentira: git, gh y ssh son dobles inertes que, si alguien los ejecuta, dejan una marca. */
+function sistemaInerte() {
+  const dir = tmp("toolkit-e1-sistema-");
+  const marca = join(dir, "EJECUTADO");
+  for (const n of ["git", "gh", "ssh"]) {
+    writeFileSync(join(dir, n), `#!/bin/sh\necho ${n} >> '${marca}'\nexit 3\n`);
+    chmodSync(join(dir, n), 0o755);
+  }
+  return { dir, marca };
+}
+function prepararConSistema(sistema) {
+  const entry = entradaAprobada();
+  const runner = fakeRunner(entry, {});
+  const r = stageExternal(entry, { runner, tmpBase: tmp("toolkit-e1-base-"), cwd: tmp("toolkit-e1-cwd-"), systemPath: [sistema.dir] });
+  assert.equal(r.ok, true, r.reason);
+  const env = runner.calls[0].env;
+  return { r, env, enBin: readdirSync(join(r.root, "bin")) };
+}
+const sh = (orden, env) => spawnSync("/bin/sh", ["-c", orden], { env, encoding: "utf8" });
+
+test("S3: el PATH del instalador solo tiene un enlace a git: gh y ssh del sistema no existen para él", () => {
+  const sistema = sistemaInerte();
+  const { r, env, enBin } = prepararConSistema(sistema);
+  assert.equal(env.PATH, join(r.root, "bin"), "PATH propio y único");
+  assert.deepEqual(enBin, ["git"]);
+  assert.equal(readlinkSync(join(r.root, "bin/git")), join(sistema.dir, "git"));
+  const buscar = sh("command -v git; command -v gh || echo SIN-GH; command -v ssh || echo SIN-SSH", env);
+  assert.equal(buscar.stdout, `${join(r.root, "bin/git")}\nSIN-GH\nSIN-SSH\n`);
+  assert.ok(!existsSync(sistema.marca), "ningún doble se ejecutó");
+  r.cleanup();
+});
+
+test("S3: GIT_SSH_COMMAND falla siempre: aunque skills reintente por SSH no puede autenticarse con ninguna identidad", () => {
+  const sistema = sistemaInerte();
+  const { r, env } = prepararConSistema(sistema);
+  assert.equal(env.GIT_SSH_COMMAND, "false");
+  const intento = sh(`${env.GIT_SSH_COMMAND} git@github.com git-upload-pack 'o/r.git'`, env);
+  assert.notEqual(intento.status, 0);
+  assert.ok(!existsSync(sistema.marca));
+  assert.ok(!("SSH_AUTH_SOCK" in env) && !("SSH_ASKPASS" in env) && !("GH_TOKEN" in env) && !("GITHUB_TOKEN" in env));
+  r.cleanup();
+});
+
+test("S3: GIT_CONFIG_* fuerza https (reescribe git@github.com: y ssh://), vacía credential.helper y no deja sshCommand", () => {
+  const { r, env } = prepararConSistema(sistemaInerte());
+  const n = Number(env.GIT_CONFIG_COUNT);
+  assert.ok(n >= 4);
+  const pares = Array.from({ length: n }, (_, i) => [env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`]]);
+  assert.ok(pares.some(([k, v]) => k === "credential.helper" && v === ""), JSON.stringify(pares));
+  assert.ok(pares.some(([k, v]) => k === "url.https://github.com/.insteadOf" && v === "git@github.com:"));
+  assert.ok(pares.some(([k, v]) => k === "url.https://github.com/.insteadOf" && v === "ssh://git@github.com/"));
+  assert.ok(pares.some(([k, v]) => k === "core.sshCommand" && v === "false"));
+  assert.equal(env.GIT_ASKPASS, "false");
+  r.cleanup();
+});
+
+test("S3: con el git real y ese entorno, una URL SSH de GitHub se resuelve a https (sin red: solo calcula la URL)", { skip: !existsSync("/usr/bin/git") && !existsSync("/opt/homebrew/bin/git") && !existsSync("/usr/local/bin/git") }, () => {
+  const git = ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git"].find((p) => existsSync(p));
+  const { r, env } = prepararConSistema({ dir: dirname(/** @type {string} */ (git)), marca: "" });
+  // el git que el instalador vería por su PATH es el real (enlace a `git`)
+  const url = (u) => spawnSync(join(r.root, "bin/git"), ["ls-remote", "--get-url", u], { env, encoding: "utf8" });
+  assert.equal(url("git@github.com:obra/superpowers.git").stdout.trim(), "https://github.com/obra/superpowers.git");
+  assert.equal(url("ssh://git@github.com/obra/superpowers.git").stdout.trim(), "https://github.com/obra/superpowers.git");
+  assert.equal(url("https://github.com/obra/superpowers.git").stdout.trim(), "https://github.com/obra/superpowers.git");
+  r.cleanup();
+});
+
+test("S3: si no hay un git en los directorios del sistema, se rechaza antes de crear nada ni llamar al runner", () => {
+  const vacio = tmp("toolkit-e1-vacio-");
+  const entry = entradaAprobada();
+  const runner = fakeRunner(entry, {});
+  const base = tmp("toolkit-e1-base-");
+  const r = stageExternal(entry, { runner, tmpBase: base, cwd: tmp("toolkit-e1-cwd-"), systemPath: [vacio] });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, "git-unavailable");
+  assert.equal(runner.calls.length, 0);
+  assert.deepEqual(readdirSync(base), []);
 });
