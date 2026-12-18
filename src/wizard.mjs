@@ -177,15 +177,17 @@ export function showPlan(steps, consent = undefined, ctx = {}) {
 /**
  * Pregunta qué instalaciones de terceros se autorizan. Ninguno es el valor inicial. Si no hay ninguna que tk
  * pueda instalar (ninguna con revisión aprobada), no pregunta: no hay nada que autorizar.
+ * @param {any[]} steps
+ * @param {{ select?: (o: any) => Promise<any> }} [deps]  solo para probar: el selector de clack
  * @returns {Promise<string>}
  */
-export async function askConsent(steps) {
+export async function askConsent(steps, { select = p.select } = {}) {
   const { options, initialValue, askable } = consentChoices(steps);
   if (!askable) {
     if (steps.some((s) => s.kind === "run")) p.log.info("Ninguna skill de terceros tiene todavía una revisión aprobada en esta versión de tk: no hay nada que autorizar. Quedan apuntadas en memory/pending.md.");
     return "ninguno";
   }
-  return ask(await p.select({ message: "¿Qué instalaciones de terceros autorizas?", options, initialValue }));
+  return ask(await select({ message: "¿Qué instalaciones de terceros autorizas?", options, initialValue }));
 }
 
 export const outro = (msg) => p.outro(msg);

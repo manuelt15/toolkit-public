@@ -242,7 +242,7 @@ for (const [consent, instaladas] of Object.entries(MODOS)) {
         if (c.scope === "proyecto") assert.match(leer(join(cwd, "AGENTS.md")), new RegExp(`\`${id}\`: .*pendiente de instalar`));
       }
     }
-    if (instaladas.length) assert.match(log, /→ Ejecutando: .* add mattpocock\/skills@5a66678|→ Ejecutando: /);
+    assert.equal((log.match(/→ Ejecutando: .* add [\w.-]+\/[\w.-]+@[0-9a-f]{40} /g) ?? []).length, instaladas.length, "una línea de ejecución por cada skill autorizada, con el commit aprobado completo");
     assert.match(log, new RegExp(`Instaladas y verificadas: ${instaladas.length}\\n`));
     assert.match(log, new RegExp(`Pendientes por consentimiento: ${BASE.length - instaladas.length}\\n`));
     assert.match(log, /Sin fijar en el catálogo \(instalación manual\): 4\n/);

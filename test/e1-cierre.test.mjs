@@ -11,8 +11,8 @@ import { fileURLToPath } from "node:url";
 import { activateExternal, findIncompleteTransactions } from "../src/external-activate.mjs";
 import { stageExternal, sanitizeOutput } from "../src/external-stage.mjs";
 import { externalSteps } from "../src/external.mjs";
-import { formatPlan } from "../src/external-cli.mjs";
-import { showPlan } from "../src/wizard.mjs";
+import { formatPlan, parseInstall } from "../src/external-cli.mjs";
+import { showPlan, askConsent } from "../src/wizard.mjs";
 import { configFromFlags, execute } from "../src/new.mjs";
 import { addSkill, removeSkill, doctor } from "../src/maintain.mjs";
 import { detectGlobalSkills } from "../src/detect.mjs";
@@ -625,4 +625,89 @@ test("S11: el plan del wizard (showPlan) incluye quién verá cada copia", () =>
   process.stdout.write = /** @type {any} */ ((c) => { escrito.push(String(c)); return true; });
   try { showPlan(steps, undefined, { cwd: tmp("toolkit-e1-cwd-"), home: tmp("toolkit-e1-home-") }); } finally { process.stdout.write = w; }
   assert.match(escrito.join(""), /Los verán: Claude Code/);
+});
+
+// ── Q1: el valor inicial de la pregunta de permiso es «ninguno» y nunca se ofrece instalar por omisión ────────
+
+test("Q1: askConsent con skills autorizables pregunta con «ninguno» como valor inicial y devuelve lo que se elige", async () => {
+  const cat = fx(["tdd", "grill-me"]);
+  const steps = externalSteps(cat, [{ id: "tdd" }, { id: "grill-me" }], AGENTES);
+  let recibido = /** @type {any} */ (null);
+  const v = await askConsent(steps, { select: async (o) => { recibido = o; return "proyecto"; } });
+  assert.equal(v, "proyecto");
+  assert.equal(recibido.initialValue, "ninguno", "Enter sin elegir no instala nada");
+  assert.deepEqual(recibido.options.map((o) => o.value), ["todos", "proyecto", "obligatorios", "ninguno"]);
+});
+
+test("Q1: askConsent sin nada autorizable no llega a preguntar y devuelve «ninguno»", async () => {
+  const cat = fx(["tdd"]);
+  delete cat.skills.tdd.revision; delete cat.skills.tdd.integridad; // sin revisión aprobada: no hay nada que tk pueda instalar
+  const steps = externalSteps(cat, [{ id: "tdd" }], AGENTES);
+  let preguntó = false;
+  const v = await askConsent(steps, { select: async () => { preguntó = true; return "todos"; } });
+  assert.equal(v, "ninguno");
+  assert.equal(preguntó, false);
+});
+
+// ── Q3: las aserciones que no encerraban nada, ahora con su contrapartida ────────────────────────────────────
+
+test("Q3: el aviso de una skill sale entre su origen y su comando, y las tres marcas existen (indexOf -1 ya no pasa)", () => {
+  const cat = fx(["tdd"]);
+  cat.skills.tdd.aviso = "Cuidado con esto.";
+  const t = planDe(cat, ["tdd"], AGENTES);
+  const origen = t.indexOf("Origen: mattpocock/skills"), aviso = t.indexOf("aviso de tdd"), comando = t.indexOf("Ejecutará en una carpeta temporal:");
+  assert.ok(origen >= 0 && aviso >= 0 && comando >= 0, t);
+  assert.ok(origen < aviso && aviso < comando, "origen, luego el aviso, luego el comando");
+});
+
+test("Q3: la integridad de un árbol con un enlace dice cuál y no se queda en que falle", () => {
+  const f = tmp("toolkit-e1-arbol-");
+  escribirArbol(f, [["SKILL.md", "x"]]);
+  symlinkSync("SKILL.md", join(f, "enlace.txt"));
+  assert.throws(() => hashExternalDirV1(f), (e) => /** @type {any} */ (e)?.code === "structure" && /enlace\.txt/.test(/** @type {any} */ (e).message));
+});
+
+// ── Q5: el CLI de extremo a extremo (remove, --reinstall, --install sin valor) y el diario del HOME global ────
+
+const cli = (args, cwd, home) => spawnSync(process.execPath, [join(ROOT, "bin/tk.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, TOOLKIT_HOME: home } });
+
+test("Q5: parseInstall(true) (--install sin valor) es inválido y no concede nada", () => {
+  const r = parseInstall(true);
+  assert.equal(r.ok, false);
+  assert.equal(r.consent, "ninguno");
+  assert.match(r.message, /--install: todos \| proyecto \| obligatorios \| ninguno \(recibido true\)/);
+});
+
+test("Q5: tk skills remove por el CLI quita una externa pendiente del lock y sale 0, sin ejecutar nada", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  assert.equal(entrada(cwd, "tdd").estado, "pendiente");
+  const r = cli(["skills", "remove", "tdd"], cwd, home);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(entrada(cwd, "tdd"), undefined);
+  assert.equal(cli(["skills", "remove"], cwd, home).status, 2, "sin id: uso y 2");
+});
+
+test("Q5: tk skills add --reinstall por el CLI exige permiso y solo vale con skills add", () => {
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  const sinPermiso = cli(["skills", "add", "tdd", "--reinstall"], cwd, home);
+  assert.equal(sinPermiso.status, 2);
+  assert.match(sinPermiso.stderr, /--reinstall reemplaza una copia .* exige permiso/);
+  const otroComando = cli(["doctor", "--reinstall", "--install", "proyecto"], cwd, home);
+  assert.equal(otroComando.status, 2);
+  assert.match(otroComando.stderr, /--reinstall solo vale con: tk skills add/);
+  const invalido = cli(["skills", "add", "tdd", "--install", "siempre"], cwd, home);
+  assert.equal(invalido.status, 2);
+  assert.match(invalido.stderr, /--install: todos \| proyecto \| obligatorios \| ninguno \(recibido "siempre"\)/);
+});
+
+test("Q5: doctor muestra una activación interrumpida en el HOME global (no solo en el proyecto)", () => {
+  const cat = fx(["tdd"]);
+  const cwd = tmp("toolkit-e1-cwd-"), home = tmp("toolkit-e1-home-");
+  montarProyecto(cwd, cat, { home });
+  mkdirSync(join(home, ".agents/.tk-tx/grill-me.lock"), { recursive: true });
+  writeFileSync(join(home, ".agents/.tk-tx/grill-me.lock/journal.json"), JSON.stringify({ id: "grill-me", phase: "swapping", backup: null }));
+  const r = doctor(cwd, mantener(cat, home));
+  assert.ok(r.errors.some((e) => /Activación interrumpida de grill-me \(máquina\)/.test(e) && /fase swapping/.test(e)), r.errors.join("\n"));
 });
