@@ -2,14 +2,14 @@
 // CLI del toolkit (comando `tk`).
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname, resolve, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { detect, detectGlobalSkills } from "../src/detect.mjs";
 import { detectIdentities, pickIdentity } from "../src/identity.mjs";
 import { configFromFlags, execute, folderIsSafe } from "../src/new.mjs";
 import { externalSteps } from "../src/external.mjs";
-import { checkDesignFile } from "../src/design.mjs";
+import { checkDesignFile, designKindOf } from "../src/design.mjs";
 import { startBrief, close, commitClose } from "../src/session.mjs";
 import { today } from "../src/new.mjs";
 import { listSkills, addSkill, removeSkill, doctor } from "../src/maintain.mjs";
@@ -58,9 +58,11 @@ function designFromFlag(v, cwd) {
   // Se valida antes de escribir nada. Quien pasa la ruta la consiente (aunque esté fuera del
   // proyecto), así que se enseña la ruta real que se copia.
   let r;
-  try { r = checkDesignFile(v, cwd); } catch (e) { throw new Error(`--design: ${e.message}. No se escribe nada.`); }
-  console.log(`Diseño: se copia ${r.real} a DESIGN.md`);
-  return { kind: "file", value: r.abs };
+  const kind = designKindOf(v);
+  try { r = checkDesignFile(v, cwd, kind); } catch (e) { throw new Error(`--design: ${e.message}. No se escribe nada.`); }
+  const destino = kind === "file" ? "DESIGN.md" : `design/tokens${extname(r.abs) || ".txt"}`;
+  console.log(`Diseño: se copia ${r.real} a ${destino}`);
+  return { kind, value: r.abs };
 }
 
 async function main(argv) {

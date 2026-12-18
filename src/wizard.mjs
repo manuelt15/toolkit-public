@@ -116,11 +116,11 @@ export async function runWizard(catalog, detected, identity) {
     design = { kind, value: null };
     if (kind === "file" || kind === "tokens") {
       const path = ask(await p.text({
-        message: "Ruta del fichero .md",
-        validate: (v) => { try { checkDesignFile(v, process.cwd()); return undefined; } catch (e) { return e.message; } },
+        message: kind === "file" ? "Ruta del fichero .md" : "Ruta del fichero de tokens (JSON, CSS...)",
+        validate: (v) => { try { checkDesignFile(v, process.cwd(), kind); return undefined; } catch (e) { return e.message; } },
       }));
-      const elegido = checkDesignFile(path, process.cwd());
-      p.log.info(`Se copiará ${elegido.real} a DESIGN.md`);
+      const elegido = checkDesignFile(path, process.cwd(), kind);
+      p.log.info(`Se copiará ${elegido.real} a ${kind === "file" ? "DESIGN.md" : "design/"}`);
       design.value = elegido.abs;
     } else if (kind === "figma") {
       design.value = ask(await p.text({ message: "Enlace de Figma", validate: (v) => (/^https:\/\/(www\.)?figma\.com\//.test(v ?? "") ? undefined : "Tiene que ser un enlace de figma.com") }));
