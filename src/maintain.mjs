@@ -3,8 +3,8 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, symlinkSync, lstatSync, readlinkSync, rmSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { agentsMd, hashDir, resolveInside, hookCommand } from "./project.mjs";
-import { externalSteps, runSteps, knownAgents, revisionOf } from "./external.mjs";
-import { globalSkillDir, hasUsableCopy } from "./detect.mjs";
+import { externalSteps, runSteps, runApproved, knownAgents } from "./external.mjs";
+import { hasUsableCopy } from "./detect.mjs";
 
 const lockPath = (cwd) => join(cwd, "toolkit.lock.json");
 // El lock viaja con el repo: puede venir de otra persona. Un id solo vale si está en el
@@ -79,7 +79,7 @@ export function listSkills(catalog, { cwd, globalSkills }) {
   return out.join("\n");
 }
 
-export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, consent = false, runner = undefined, lsRemote = undefined, now = () => new Date().toISOString(), log = console.log }) {
+export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, consent = false, runner = undefined, log = console.log }) {
   const lock = readLock(cwd);
   const s = trusted(catalog, id) ? catalog.skills[id] : null;
   if (!s) throw new Error(`"${id}" no está en el catálogo. Mira \`tk skills\` o busca con la skill find-skills.`);
@@ -104,17 +104,18 @@ export function addSkill(cwd, id, { catalog, root, version, globalSkills = {}, c
     entry = { id, scope: "proyecto", origen: "propia", nivel: s.nivel, version, hash: hashDir(join(root, "assets/skills", id)) };
     log(`+ .agents/skills/${id}`);
   } else {
+    // tk no ejecuta instaladores de terceros: la externa queda pendiente, como instalación manual
     const steps = externalSteps(catalog, [{ id }], lock.agentes ?? []);
-    for (const m of steps.filter((x) => x.kind === "manual")) log(`· paso manual: ${m.text}`);
     const run = steps.filter((x) => x.kind === "run");
-    let ok = false;
-    if (run.length && consent) ok = runSteps(run, { cwd, runner }).every((r) => r.ok);
-    else for (const r of run) log(`· comando (no ejecutado, usa --install): ${r.text}`);
-    const revision = ok ? revisionOf(s.repo, { lsRemote }) : null;
-    if (ok && !revision) log(`! ${id}: sin revisión del repo (queda revision: null en el lock)`);
-    entry = { id, scope: s.scope, origen: "externa", nivel: s.nivel, repo: s.repo, estado: ok ? "instalada" : "pendiente", revision, instalado: ok ? now() : null };
-    if (!ok && run.length) appendPending(cwd, `- Instalar la skill \`${id}\`: \`${run[0].text}\``);
-    log(ok ? `+ ${id} instalada` : `… ${id} queda pendiente (apuntada en memory/pending.md)`);
+    runApproved(steps, { cwd, runner });
+    if (run.length && consent) log("! --install ya no ejecuta instaladores de terceros: instálala a mano.");
+    for (const m of steps.filter((x) => x.kind === "manual")) { log(`· paso manual: ${m.text}`); appendPending(cwd, `- Paso manual: ${m.text}`); }
+    for (const r of run) {
+      log(`· instalación manual (tk no la ejecuta ni ha verificado ese contenido): ${r.text}`);
+      appendPending(cwd, `- Instalar la skill \`${id}\`: \`${r.text}\` (a mano; tk no ha verificado ese contenido)`);
+    }
+    entry = { id, scope: s.scope, origen: "externa", nivel: s.nivel, repo: s.repo, estado: "pendiente", revision: null, instalado: null };
+    log(`… ${id} queda pendiente de instalación manual (apuntada en memory/pending.md)`);
   }
   lock.skills = [...lock.skills.filter((x) => x.id !== id), entry];
   writeLock(cwd, lock);
@@ -138,9 +139,12 @@ export function removeSkill(cwd, id, { catalog, version, consent = false, runner
     const hermes = resolveInside(cwd, join(".hermes/skills", id));
     if (isLink(hermes, `../../.agents/skills/${id}`)) unlinkSync(hermes);
     log(`- .agents/skills/${id}`);
+  } else if (s.scope === "global" || prev.scope === "global") {
+    // Una skill de máquina la usan otros proyectos: tk nunca la desinstala, ni con consentimiento.
+    if (prev.estado !== "pendiente") log(`! ${id} sigue instalada en la máquina (global); tk no la desinstala. Para quitarla a mano: npx skills remove ${id} -g -y`);
   } else if (prev.estado === "instalada") {
     // La instaló `npx skills`: la quita la misma herramienta (también sus enlaces por agente)
-    const argv = ["npx", "skills", "remove", id, ...(s.scope === "global" ? ["-g"] : []), "-y"];
+    const argv = ["npx", "skills", "remove", id, "-y"];
     if (!consent) {
       log(`· comando (no ejecutado, usa --install todos): ${argv.join(" ")}`);
       return { changed: false };
@@ -258,9 +262,9 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   for (const s of lockSkills.filter((x) => !trusted(catalog, x?.id))) {
     res.errors.push(`El lock nombra una skill que no está en el catálogo o con un id no válido: ${JSON.stringify(String(s?.id)).slice(0, 60)}. No se toca.`);
   }
-  // Instaladas sin revisión: locks de antes de anotarla. Se avisa, no se puede verificar.
-  for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && catalog.skills[x.id].origen === "externa" && x.estado === "instalada" && !x.revision)) {
-    res.warnings.push(`Skill ${s.id}: el lock no anota la revisión que se instaló (lock antiguo); reinstálala con tk skills add para dejarla`);
+  // Externas marcadas instaladas sin huella: tk no las instala ni las verifica (locks de antes).
+  for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && catalog.skills[x.id].origen === "externa" && x.estado === "instalada" && !(typeof x.hash === "string" && x.hash))) {
+    res.warnings.push(`Skill ${s.id}: el lock la da por instalada sin huella; no verificable (tk no instala ni verifica skills de terceros: revisa su contenido y, si hace falta, reinstálala a mano)`);
   }
   for (const s of lockSkills.filter((x) => trusted(catalog, x?.id))) {
     if (s.scope !== "proyecto") continue;
@@ -280,9 +284,10 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
       if (s.version && s.version !== version) res.warnings.push(`${s.id} es de tk ${s.version}; este tk es ${version}`);
     } else if (s.estado === "instalada" && !hasSkillMd(cwd, s.id)) {
       const step = externalSteps(catalog, [{ id: s.id }], lock.agentes ?? []).find((x) => x.kind === "run");
-      res.errors.push(`Falta la skill ${s.id}, que el lock da por instalada${step ? `. Reinstalar: ${step.text}` : ""}`);
+      res.errors.push(`Falta la skill ${s.id}, que el lock da por instalada${step ? `. Instalar a mano: ${step.text}` : ""}`);
     } else if (s.estado === "pendiente") {
-      res.warnings.push(`Skill ${s.id} pendiente de instalar`);
+      const step = externalSteps(catalog, [{ id: s.id }], lock.agentes ?? []).find((x) => x.kind === "run");
+      res.warnings.push(`Skill ${s.id} pendiente de instalar a mano${step ? `: ${step.text}` : ""}`);
     }
   }
 
@@ -321,12 +326,13 @@ export function doctor(cwd, { catalog, root, version, fix = false, hasTk = true,
   for (const s of lockSkills.filter((x) => trusted(catalog, x?.id) && x.scope === "global")) {
     const propia = catalog.skills[s.id].origen === "propia";
     const step = externalSteps(catalog, [{ id: s.id }], lock.agentes ?? [])[0];
-    if (s.estado === "pendiente") { res.warnings.push(`Skill ${s.id} pendiente de instalar${step ? `: ${step.text}` : ""}`); continue; }
-    if (globalSkills && !hasUsableCopy(globalSkills[s.id])) res.warnings.push(`Skill ${s.id}: el lock cuenta con su copia global y no está en esta máquina${step ? `. Instalar: ${step.text}` : ""}`);
+    if (s.estado === "pendiente") { res.warnings.push(`Skill ${s.id} pendiente de instalar a mano${step ? `: ${step.text}` : ""}`); continue; }
+    if (globalSkills && !hasUsableCopy(globalSkills[s.id])) res.warnings.push(`Skill ${s.id}: el lock cuenta con su copia global y no está en esta máquina${step ? `. Instalar a mano: ${step.text}` : ""}`);
     if (s.estado === "instalada" || s.hash) continue; // la instalada ya tiene su aviso arriba
-    const dir = propia ? join(root, "assets/skills", s.id) : globalSkillDir(home, s.id);
+    if (!propia) { res.warnings.push(`Skill ${s.id}: la copia global no tiene huella en el lock; no verificable (doctor no la rellena con lo que hay en disco)`); continue; }
+    const dir = join(root, "assets/skills", s.id);
     const falta = s.revision ? "el hash" : "revisión ni hash";
-    if (fix && dir) { s.hash = hashDir(dir); lockChanged = true; res.fixed.push(`El lock anota el hash de la copia global de ${s.id}`); }
+    if (fix) { s.hash = hashDir(dir); lockChanged = true; res.fixed.push(`El lock anota el hash de la copia global de ${s.id}`); }
     else res.warnings.push(`Skill ${s.id}: el lock no anota ${falta} de su copia global (lock antiguo); tk doctor --fix lo rellena`);
   }
   if (lockChanged) { for (const [s, scope] of declarado) s.scope = scope; writeLock(cwd, lock); }

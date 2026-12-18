@@ -16,8 +16,8 @@ tk recoge cómo empiezo y cierro mis proyectos con agentes. Lo publico tal cual,
 sirve a alguien más.
 
 - **Las skills que más uso, en su origen.** Las de otras personas que me sirven al empezar
-  un proyecto, junto a cuatro propias. tk no las copia: enseña el comando y las instala desde
-  su origen, con su licencia.
+  un proyecto, junto a cuatro propias. tk no las copia ni las instala: enseña el comando para
+  que lo ejecutes tú, desde su origen y con su licencia.
 - **Flujos con IA que no sean genéricos ni peligrosos.** `diseno-propio` hace que la
   interfaz salga de tu `DESIGN.md` y no de valores por defecto. `seguridad-rgpd` aplica RGPD
   y seguridad mínima, con una validación antes de cada lanzamiento. `tk close` comprueba en
@@ -34,8 +34,8 @@ Requisitos: Node 22 o superior, macOS o Linux (en Windows, WSL).
 npm install -g @manuelt15/toolkit
 ```
 
-El comando se llama `tk`. Sin `postinstall`, sin telemetría: solo usa la red cuando ejecuta,
-con tu permiso, el comando de instalación de una skill de terceros.
+El comando se llama `tk`. Sin `postinstall`, sin telemetría y sin ejecutar instaladores de
+terceros: el comando de instalación de una skill ajena lo ejecutas tú, a mano.
 
 ## Uso
 
@@ -110,8 +110,8 @@ La CI corre los tres en cada push y en cada PR.
 ## Condiciones
 
 - Se ofrece tal cual (as-is), sin soporte ni plazos. No se aceptan PRs de módulos.
-- Las skills de terceros no se incluyen: se instalan desde su origen, con su licencia, y
-  siempre enseñando el comando antes.
+- Las skills de terceros no se incluyen: se instalan a mano desde su origen, con su licencia;
+  tk solo enseña el comando y avisa de que no ha verificado ese contenido.
 - Una versión publicada en npm no se puede reemplazar. Si alguna vez se filtrara un secreto,
   se rota; borrar el paquete no lo arregla.
 

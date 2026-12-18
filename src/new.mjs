@@ -1,11 +1,11 @@
 // `tk new`: de lo elegido (wizard o flags) a un proyecto montado.
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { planSkills, resolveModules } from "./plan.mjs";
-import { buildOps, applyOps, hashDir, resolveInside } from "./project.mjs";
+import { buildOps, applyOps, hashDir } from "./project.mjs";
 import { globalSkillDir } from "./detect.mjs";
-import { externalSteps, runSteps, revisionOf } from "./external.mjs";
+import { externalSteps, runApproved } from "./external.mjs";
 
 export const today = () => new Date().toISOString().slice(0, 10);
 const stampNow = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
@@ -65,9 +65,9 @@ export function configFromFlags(catalog, flags, detected, identity) {
   };
 }
 
-/** Escribe el proyecto. `consent`: "todos" | "proyecto" (sin los globales) | "obligatorios" | "ninguno".
- * `runner` y `lsRemote` se inyectan en los tests: sin ellos se usan los de verdad. */
-export function execute(config, catalog, { cwd, root, version, tkBin, home = undefined, globalSkills = {}, dryRun, consent = "ninguno", runner = undefined, lsRemote = undefined, now = () => new Date().toISOString(), log = console.log }) {
+/** Escribe el proyecto. `consent` ya no ejecuta nada: tk deja las externas como instalación manual.
+ * `runner` se inyecta en los tests. */
+export function execute(config, catalog, { cwd, root, version, tkBin, home = undefined, globalSkills = {}, dryRun, consent = "ninguno", runner = undefined, log = console.log }) {
   const steps = externalSteps(catalog, config.skills, config.agents);
   const stamp = stampNow();
 
@@ -108,32 +108,14 @@ export function execute(config, catalog, { cwd, root, version, tkBin, home = und
   }
   log(`  ${dryRun ? "·" : "+"} git: ${config.identity ? `identidad ${config.identity.label} (${config.identityReason})` : "sin fijar identidad (queda en pending.md)"}`);
 
-  // 3. Comandos de terceros, solo con consentimiento
-  const allowed = steps.filter((s) => s.kind === "run" && (consent === "todos"
-    || (consent === "proyecto" && !s.global) || (consent === "obligatorios" && s.obligatoria)));
+  // 3. tk no ejecuta instaladores de terceros: cada externa queda como instalación manual
+  // (lock "pendiente" + línea en pending.md). Solo corre lo que installApproved apruebe (hoy, nada).
   const manual = steps.filter((s) => s.kind === "manual");
-  for (const s of steps.filter((x) => x.kind === "run" && x.aviso)) log(`  ! aviso de ${s.id}: ${s.aviso}`);
-  if (dryRun) {
-    for (const s of steps.filter((x) => x.kind === "run")) log(`  · ejecutaría: ${s.text}`);
-  } else if (allowed.length) {
-    const results = runSteps(allowed, { cwd, runner });
-    for (const r of results) {
-      const s = config.skills.find((x) => x.id === r.id);
-      if (r.ok) {
-        s.estado = "instalada";
-        // Solo se anota qué revisión se instaló: no se fija nada en el catálogo
-        s.revision = revisionOf(catalog.skills[r.id].repo, { lsRemote });
-        s.instalado = now();
-        if (!s.revision) log(`  ! ${r.id}: sin revisión del repo (queda revision: null en el lock)`);
-      }
-      log(`  ${r.ok ? "+" : "!"} ${r.text}${r.ok ? "" : "  (falló: queda en pending.md)"}`);
-    }
-    // Lock y pending reflejan lo que de verdad se instaló
-    annotateGlobals();
-    // Los tres ficheros que se reescriben tras instalar son de tipo "file": buildOps los crea con content.
-    const fresh = /** @type {Array<{ path: string, content: string }>} */ (buildOps(config, catalog, { root, version, tkBin }).filter((o) => ["toolkit.lock.json", "memory/pending.md", "AGENTS.md"].includes(o.path)));
-    for (const o of fresh) writeFileSync(resolveInside(cwd, o.path), o.content);
-  }
+  const run = steps.filter((x) => x.kind === "run");
+  for (const s of run.filter((x) => x.aviso)) log(`  ! aviso de ${s.id}: ${s.aviso}`);
+  if (!dryRun) runApproved(steps, { cwd, runner });
+  if (run.length && consent !== "ninguno") log("  ! --install ya no ejecuta instaladores de terceros: instálalos a mano.");
+  for (const s of run) log(`  · instalación manual (tk no la ejecuta ni ha verificado ese contenido): ${s.text}`);
   for (const m of manual) log(`  · paso manual: ${m.text}`);
   return { steps, manual };
 }

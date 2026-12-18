@@ -103,7 +103,7 @@ function pendingMd(config, catalog, root) {
   for (const id of config.modules) items.push(`- Módulo \`${id}\`: ${catalog.modules[id].gives}. Pasos en \`docs/toolkit/modulos/${id}.md\`.`);
   if (config.skills.some((s) => s.id === "seguridad-rgpd")) items.push("- Revisar los puntos de `seguridad-rgpd` que aplican, antes de lanzar.");
   for (const s of config.skills.filter((x) => x.estado === "pendiente" && x.comando)) {
-    items.push(`- Instalar la skill \`${s.id}\`: \`${s.comando}\``);
+    items.push(`- Instalar la skill \`${s.id}\`: \`${s.comando}\` (a mano; tk no ha verificado ese contenido)`);
   }
   for (const t of config.manual ?? []) items.push(`- Paso manual: ${t}`);
   if (!config.identity) items.push("- Fijar la identidad de git del repo (`git config user.email ...`) antes del primer commit.");
